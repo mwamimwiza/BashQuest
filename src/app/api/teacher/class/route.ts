@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { addNotification, getDb } from "@/lib/db";
+import { CHAPTERS } from "@/engine";
 import { getProgress } from "@/lib/progress";
 
 interface ClassRow {
@@ -104,9 +105,39 @@ export async function PUT(req: NextRequest) {
   if (chapters.length === 0) {
     return NextResponse.json({ error: "Select at least one chapter." }, { status: 400 });
   }
-  getDb()
-    .prepare("UPDATE classes SET name = ?, chapters = ? WHERE id = ?")
-    .run(name, JSON.stringify(chapters), cls.id);
+  const db = getDb();
+  db.prepare("UPDATE classes SET name = ?, chapters = ? WHERE id = ?").run(
+    name,
+    JSON.stringify(chapters),
+    cls.id,
+  );
+
+  // Tell every student in the class what the teacher changed.
+  const oldChapters = JSON.parse(cls.chapters || "[]") as number[];
+  const titleOf = (chapterId: number) => {
+    const ch = CHAPTERS.find((c) => c.id === chapterId);
+    return ch ? `${ch.id}. ${ch.title}` : String(chapterId);
+  };
+  const added = chapters.filter((chapterId) => !oldChapters.includes(chapterId));
+  const removed = oldChapters.filter((chapterId) => !chapters.includes(chapterId));
+  const parts: string[] = [];
+  if (name !== cls.name) {
+    parts.push(`The class name changed from "${cls.name}" to "${name}".`);
+  }
+  if (added.length > 0) {
+    parts.push(`Chapters added: ${added.map(titleOf).join(", ")}.`);
+  }
+  if (removed.length > 0) {
+    parts.push(`Chapters removed: ${removed.map(titleOf).join(", ")}.`);
+  }
+  if (parts.length > 0) {
+    const members = db
+      .prepare("SELECT user_id FROM class_members WHERE class_id = ?")
+      .all(cls.id) as { user_id: number }[];
+    const text = `Your teacher updated class "${name}". ${parts.join(" ")}`;
+    for (const m of members) addNotification(m.user_id, "class", text);
+  }
+
   return NextResponse.json({ ok: true, name, chapters });
 }
 
