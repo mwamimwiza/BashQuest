@@ -4,39 +4,31 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   CHAPTERS,
-  CHAPTER_COUNT,
-  QUEST_COUNT,
-  TOTAL_XP,
+  CHALLENGES,
+  getChallenge,
   getQuest,
   levelFromXp,
+  type Chapter,
 } from "@/engine";
 import { RichText } from "./QuestCard";
+import AppNav from "./AppNav";
 import {
   loadProgress,
   persistProgress,
+  type LoadedProgress,
   type PlayerUser,
 } from "@/lib/player";
 import { decodeSaveCode, encodeSaveCode } from "@/lib/savecode";
-
-function Logo() {
-  return (
-    <Link href="/" className="flex shrink-0 items-center gap-2">
-      <span className="grid h-8 w-8 place-items-center rounded-md border border-mint-400/30 bg-mint-400/10 font-mono text-xs font-bold text-mint-400">
-        $_
-      </span>
-      <span className="leading-tight">
-        <span className="block text-sm font-semibold tracking-tight text-slate-100">BashQuest</span>
-        <span className="hidden text-[11px] text-slate-500 sm:block">Linux terminal trainer</span>
-      </span>
-    </Link>
-  );
-}
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<PlayerUser | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
+  const [challenges, setChallenges] = useState<string[]>([]);
   const [activeQuest, setActiveQuest] = useState<string | null>(null);
+  const [classroom, setClassroom] = useState<LoadedProgress["classroom"]>(null);
+  const [streak, setStreak] = useState(0);
+  const [bestStreak, setBestStreak] = useState(0);
 
   const [panel, setPanel] = useState<"none" | "export" | "import">("none");
   const [exportCode, setExportCode] = useState("");
@@ -50,7 +42,11 @@ export default function Dashboard() {
       if (cancelled) return;
       setUser(loaded.user);
       setCompleted(loaded.completed);
+      setChallenges(loaded.challenges);
       setActiveQuest(loaded.activeQuest);
+      setClassroom(loaded.classroom);
+      setStreak(loaded.streak);
+      setBestStreak(loaded.bestStreak);
       setLoading(false);
     })();
     return () => {
@@ -58,20 +54,46 @@ export default function Dashboard() {
     };
   }, []);
 
+  const visibleChapters: Chapter[] = useMemo(() => {
+    if (classroom && classroom.chapters.length > 0) {
+      const allowed = new Set(classroom.chapters);
+      const list = CHAPTERS.filter((c) => allowed.has(c.id));
+      if (list.length > 0) return list;
+    }
+    return CHAPTERS;
+  }, [classroom]);
+
   const completedSet = useMemo(() => new Set(completed), [completed]);
-  const xp = useMemo(
+  const challengeSet = useMemo(() => new Set(challenges), [challenges]);
+  const visibleQuests = useMemo(
+    () => visibleChapters.flatMap((c) => c.quests),
+    [visibleChapters],
+  );
+
+  const questXp = useMemo(
     () => completed.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0),
     [completed],
   );
+  const challengeXp = useMemo(
+    () => challenges.reduce((sum, id) => sum + (getChallenge(id)?.xp ?? 0), 0),
+    [challenges],
+  );
+  const xp = questXp + challengeXp;
+  const totalXp = useMemo(
+    () =>
+      visibleQuests.reduce((sum, q) => sum + q.xp, 0) +
+      CHALLENGES.reduce((sum, c) => sum + c.xp, 0),
+    [visibleQuests],
+  );
   const { level, into, needed } = levelFromXp(xp);
   const badges = useMemo(
-    () => CHAPTERS.filter((c) => c.quests.every((q) => completedSet.has(q.id))).length,
-    [CHAPTERS, completedSet],
+    () => visibleChapters.filter((c) => c.quests.every((q) => completedSet.has(q.id))).length,
+    [visibleChapters, completedSet],
   );
-  const nextQuestId = activeQuest ?? "1-1";
+  const nextQuestId = activeQuest ?? visibleQuests[0]?.id ?? "1-1";
   const activeQuestTitle = getQuest(nextQuestId)?.title ?? "Start your first quest";
   const levelPct = Math.min(100, Math.round((into / needed) * 100));
-  const totalPct = Math.min(100, Math.round((xp / TOTAL_XP) * 100));
+  const totalPct = Math.min(100, Math.round((xp / Math.max(1, totalXp)) * 100));
 
   const logout = async () => {
     try {
@@ -84,7 +106,7 @@ export default function Dashboard() {
 
   const openExport = () => {
     setMessage(null);
-    setExportCode(encodeSaveCode(completed, activeQuest));
+    setExportCode(encodeSaveCode(completed, activeQuest, challenges));
     setPanel("export");
   };
 
@@ -112,61 +134,53 @@ export default function Dashboard() {
       return;
     }
     const nextCompleted = decoded.completed;
+    const nextChallenges = decoded.challenges ?? [];
     const nextActive = decoded.activeQuest ?? nextCompleted[0] ?? "1-1";
     setCompleted(nextCompleted);
+    setChallenges(nextChallenges);
     setActiveQuest(nextActive);
-    await persistProgress(user, nextCompleted, nextActive);
-    const nextXp = nextCompleted.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0);
+    await persistProgress(user, nextCompleted, nextActive, nextChallenges, null);
+    const nextXp =
+      nextCompleted.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0) +
+      nextChallenges.reduce((sum, id) => sum + (getChallenge(id)?.xp ?? 0), 0);
     setImportText("");
     setPanel("none");
     setMessage({
       kind: "ok",
-      text: `Save imported: ${nextCompleted.length} quest${nextCompleted.length === 1 ? "" : "s"} completed, ${nextXp} XP.`,
+      text: `Save imported: ${nextCompleted.length} quest${nextCompleted.length === 1 ? "" : "s"} and ${nextChallenges.length} challenge${nextChallenges.length === 1 ? "" : "s"}, ${nextXp} XP.`,
     });
   };
 
+  const right = user ? (
+    <>
+      <div className="hidden text-right leading-tight sm:block">
+        <div className="max-w-[140px] truncate text-xs font-medium text-slate-200">
+          {user.name}
+        </div>
+        <div className="max-w-[140px] truncate text-[11px] text-slate-500">
+          {user.role === "student" ? "Student" : user.email}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={logout}
+        className="rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200"
+      >
+        Sign out
+      </button>
+    </>
+  ) : (
+    <Link
+      href="/login"
+      className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 transition-colors hover:bg-mint-300"
+    >
+      Sign in
+    </Link>
+  );
+
   return (
     <div className="min-h-dvh bg-ink-950 text-slate-200">
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-edge bg-ink-900 px-3 sm:px-5">
-        <Logo />
-        <nav className="ml-2 flex items-center gap-1 text-xs">
-          <Link
-            href="/"
-            className="rounded-md px-2.5 py-1.5 text-slate-400 transition-colors hover:bg-ink-800 hover:text-slate-200"
-          >
-            Terminal
-          </Link>
-          <span className="rounded-md bg-mint-400/10 px-2.5 py-1.5 font-medium text-mint-300 ring-1 ring-inset ring-mint-400/30">
-            Dashboard
-          </span>
-        </nav>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {user ? (
-            <>
-              <div className="hidden text-right leading-tight sm:block">
-                <div className="max-w-[140px] truncate text-xs font-medium text-slate-200">
-                  {user.name}
-                </div>
-                <div className="max-w-[140px] truncate text-[11px] text-slate-500">{user.email}</div>
-              </div>
-              <button
-                type="button"
-                onClick={logout}
-                className="rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200"
-              >
-                Sign out
-              </button>
-            </>
-          ) : (
-            <Link
-              href="/login"
-              className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 transition-colors hover:bg-mint-300"
-            >
-              Sign in
-            </Link>
-          )}
-        </div>
-      </header>
+      <AppNav role={user?.role ?? null} active="dashboard" right={right} />
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         {/* Player card */}
@@ -188,8 +202,10 @@ export default function Dashboard() {
               </h1>
               <p className="mt-0.5 text-xs text-slate-500">
                 {user
-                  ? "Your progress is saved to your account."
-                  : "Progress is saved in this browser only. Sign in to save it to an account."}
+                  ? user.role === "student"
+                    ? "Your progress is saved to your student account."
+                    : "Your progress is saved to your account."
+                  : "Progress is saved in this browser only. Export a save code to move it later."}
               </p>
 
               <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
@@ -201,7 +217,7 @@ export default function Dashboard() {
                   </span>
                 </span>
                 <span className="shrink-0 tabular-nums text-slate-500">
-                  {xp}/{TOTAL_XP} XP
+                  {xp}/{totalXp} XP
                 </span>
               </div>
               <div
@@ -230,36 +246,112 @@ export default function Dashboard() {
             </Link>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-xl border border-edge bg-ink-850 px-3.5 py-3">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Quests done</div>
               <div className="mt-1 text-lg font-semibold tabular-nums text-slate-100">
                 {completed.length}
-                <span className="text-sm font-normal text-slate-500">/{QUEST_COUNT}</span>
+                <span className="text-sm font-normal text-slate-500">/{visibleQuests.length}</span>
               </div>
             </div>
             <div className="rounded-xl border border-edge bg-ink-850 px-3.5 py-3">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">XP earned</div>
               <div className="mt-1 text-lg font-semibold tabular-nums text-mint-300">
                 {xp}
-                <span className="text-sm font-normal text-slate-500">/{TOTAL_XP}</span>
+                <span className="text-sm font-normal text-slate-500">/{totalXp}</span>
               </div>
             </div>
             <div className="rounded-xl border border-edge bg-ink-850 px-3.5 py-3">
               <div className="text-[11px] uppercase tracking-wider text-slate-500">Badges</div>
               <div className="mt-1 text-lg font-semibold tabular-nums text-amber-300">
                 🏅 {badges}
-                <span className="text-sm font-normal text-slate-500">/{CHAPTER_COUNT}</span>
+                <span className="text-sm font-normal text-slate-500">/{visibleChapters.length}</span>
               </div>
             </div>
             <div className="rounded-xl border border-edge bg-ink-850 px-3.5 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">Path progress</div>
+              <div className="text-[11px] uppercase tracking-wider text-slate-500">Challenges</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums text-orange-300">
+                🔥 {challenges.length}
+                <span className="text-sm font-normal text-slate-500">/{CHALLENGES.length}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-edge bg-ink-850 px-3.5 py-3">
+              <div className="text-[11px] uppercase tracking-wider text-slate-500">Streak</div>
               <div className="mt-1 text-lg font-semibold tabular-nums text-slate-100">
-                {totalPct}%
+                {user ? `${streak}d` : "—"}
+                {user && (
+                  <span className="text-sm font-normal text-slate-500"> / best {bestStreak}</span>
+                )}
               </div>
             </div>
           </div>
         </section>
+
+        {/* Classroom card for students */}
+        {user?.role === "student" && (
+          <section className="rounded-2xl border border-mint-400/20 bg-mint-400/5 p-5 sm:p-6">
+            <h2 className="text-base font-semibold text-slate-100">My classroom</h2>
+            {classroom ? (
+              <>
+                <p className="mt-1 text-sm text-slate-400">
+                  Class <span className="font-medium text-slate-200">{classroom.name}</span> with
+                  teacher {classroom.teacherName}. Class code:{" "}
+                  <span className="font-mono text-mint-300">{classroom.code}</span>.
+                </p>
+                <p className="mt-1 text-sm text-slate-400">
+                  This class covers chapters{" "}
+                  <span className="text-slate-200">
+                    {classroom.chapters.length > 0
+                      ? visibleChapters.map((c) => c.id).join(", ")
+                      : "all"}
+                  </span>
+                  . Your teacher can see your XP, quests, badges and streak.
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-slate-400">
+                You are signed in as a student but not in a class yet. Ask your teacher for a class
+                code.
+              </p>
+            )}
+            <p className="mt-2 text-xs text-slate-500">
+              Practiced as a guest before? Use <span className="text-slate-300">Import Save</span>{" "}
+              below to bring your old progress into this account.
+            </p>
+          </section>
+        )}
+
+        {/* Teacher / admin shortcuts */}
+        {user?.role === "teacher" && (
+          <section className="rounded-2xl border border-edge bg-ink-900 p-5 sm:p-6">
+            <h2 className="text-base font-semibold text-slate-100">Teacher tools</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Create classes, share class codes, watch student progress, export reports and handle
+              password reset requests.
+            </p>
+            <Link
+              href="/teacher"
+              className="mt-3 inline-flex rounded-lg bg-mint-400 px-4 py-2 text-sm font-semibold text-ink-950 transition-colors hover:bg-mint-300"
+            >
+              Open teacher page →
+            </Link>
+          </section>
+        )}
+        {user?.role === "admin" && (
+          <section className="rounded-2xl border border-edge bg-ink-900 p-5 sm:p-6">
+            <h2 className="text-base font-semibold text-slate-100">Admin tools</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Create teacher accounts, handle teacher password reset requests, and manage server
+              backups.
+            </p>
+            <Link
+              href="/admin"
+              className="mt-3 inline-flex rounded-lg bg-mint-400 px-4 py-2 text-sm font-semibold text-ink-950 transition-colors hover:bg-mint-300"
+            >
+              Open admin page →
+            </Link>
+          </section>
+        )}
 
         {/* Save code card */}
         <section className="rounded-2xl border border-edge bg-ink-900 p-5 sm:p-6">
@@ -267,9 +359,9 @@ export default function Dashboard() {
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-slate-100">Save code</h2>
               <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
-                Play on another device. Use <span className="text-slate-300">Export Save</span> here
-                to get a code, then use <span className="text-slate-300">Import Save</span> on the
-                other device. A code holds your completed quests.
+                A guest can export a save code and import it inside a student account, so the
+                teacher can see that old progress. You can also use it to move progress to another
+                device. A code holds your completed quests and challenges.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
@@ -376,14 +468,65 @@ export default function Dashboard() {
           )}
         </section>
 
+        {/* Open challenges */}
+        <section className="rounded-2xl border border-amber-400/20 bg-ink-900 p-5 sm:p-6">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
+                🔥 Open challenges
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Harder tasks with no hints. They are separate from the chapters and open to
+                everyone.
+              </p>
+            </div>
+            <span className="text-xs tabular-nums text-slate-500">
+              {challenges.length}/{CHALLENGES.length} done
+            </span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {CHALLENGES.map((c) => {
+              const done = challengeSet.has(c.id);
+              return (
+                <Link
+                  key={c.id}
+                  href={`/?quest=${encodeURIComponent(c.id)}`}
+                  className={`group flex items-start justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
+                    done
+                      ? "border-emerald-400/20 bg-ink-850/60"
+                      : "border-edge bg-ink-850 hover:border-amber-400/40"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] uppercase tracking-wider text-slate-500">
+                      {c.topic}
+                    </div>
+                    <div className="mt-0.5 text-sm font-semibold text-slate-100 group-hover:text-amber-200">
+                      {done ? "✓ " : ""}
+                      {c.title}
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">
+                      <RichText text={c.brief} />
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                    {c.xp} XP
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Learning path */}
         <section>
           <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 className="text-lg font-semibold tracking-tight text-slate-100">Learning path</h2>
               <p className="mt-0.5 text-sm text-slate-500">
-                All {CHAPTER_COUNT} chapters and {QUEST_COUNT} quests. Click a chapter to read it in
-                full and launch a quest.
+                {classroom
+                  ? `Chapters selected for class ${classroom.name}. Click a chapter to read it in full.`
+                  : `All ${CHAPTERS.length} chapters. Click a chapter to read it in full and launch a quest.`}
               </p>
             </div>
           </div>
@@ -391,15 +534,12 @@ export default function Dashboard() {
           {loading ? (
             <div className="grid gap-4 md:grid-cols-2">
               {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-40 animate-pulse rounded-xl border border-edge bg-ink-900"
-                />
+                <div key={i} className="h-40 animate-pulse rounded-xl border border-edge bg-ink-900" />
               ))}
             </div>
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
-              {CHAPTERS.map((ch) => {
+              {visibleChapters.map((ch) => {
                 const done = ch.quests.filter((q) => completedSet.has(q.id)).length;
                 const pct = Math.round((done / ch.quests.length) * 100);
                 const earned = done === ch.quests.length;
