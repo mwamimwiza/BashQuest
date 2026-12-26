@@ -10,6 +10,8 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
   const chapter = getChapter(chapterId);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState<string[]>([]);
+  const [allowed, setAllowed] = useState(true);
+  const [classroomName, setClassroomName] = useState<string | null>(null);
   const [openHint, setOpenHint] = useState<string | null>(null);
 
   useEffect(() => {
@@ -18,6 +20,10 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
       const loaded = await loadProgress();
       if (cancelled) return;
       setCompleted(loaded.completed);
+      if (loaded.classroom && loaded.classroom.chapters.length > 0) {
+        setClassroomName(loaded.classroom.name);
+        setAllowed(loaded.classroom.chapters.includes(chapterId));
+      }
       setLoading(false);
     })();
     return () => {
@@ -40,6 +46,23 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
     );
   }
 
+  if (!loading && !allowed) {
+    return (
+      <div className="grid min-dvh place-items-center bg-ink-950 px-4 py-10 text-center text-slate-300">
+        <div className="max-w-md">
+          <h1 className="text-lg font-semibold">This chapter is not in your class</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Class {classroomName ?? ""} does not include Chapter {chapterId}: {chapter.title}. Ask
+            your teacher if you need it.
+          </p>
+          <Link href="/dashboard" className="mt-4 inline-block text-sm text-mint-300">
+            ← Back to the dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   const doneCount = chapter.quests.filter((q) => completedSet.has(q.id)).length;
   const chapterXp = chapter.quests.reduce((sum, q) => sum + q.xp, 0);
   const earnedXp = chapter.quests
@@ -51,6 +74,7 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
   const launchId = firstOpen?.id ?? (allDone ? chapter.quests[0].id : chapter.quests[0].id);
   const hasPrev = chapterId > 1;
   const hasNext = !!getChapter(chapterId + 1);
+  void loading;
 
   return (
     <div className="min-h-dvh bg-ink-950 text-slate-200">
@@ -75,6 +99,12 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
             className="rounded-md px-2.5 py-1.5 text-slate-400 transition-colors hover:bg-ink-800 hover:text-slate-200"
           >
             Terminal
+          </Link>
+          <Link
+            href="/learn"
+            className="rounded-md px-2.5 py-1.5 text-slate-400 transition-colors hover:bg-ink-800 hover:text-slate-200"
+          >
+            Learn
           </Link>
         </nav>
       </header>
