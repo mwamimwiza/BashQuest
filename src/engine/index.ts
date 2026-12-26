@@ -25,8 +25,17 @@ export {
   getQuest,
   getChapter,
   checkQuest,
+  evaluateCheck,
   levelFromXp,
   badgesFromCompleted,
 } from "./quests";
 export type { Chapter, Quest, Check, QuestContext } from "./quests";
+export {
+  CHALLENGES,
+  CHALLENGE_COUNT,
+  TOTAL_CHALLENGE_XP,
+  getChallenge,
+  challengeXpFromCompleted,
+} from "./challenges";
+export type { Challenge } from "./challenges";
 export type { CommandRecord, ExecResult, ShellState, VfsNode, FileNode, DirNode } from "./types";

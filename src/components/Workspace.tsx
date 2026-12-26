@@ -3,17 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ALL_QUESTS,
-  QUEST_COUNT,
-  badgesFromCompleted,
+  CHAPTERS,
+  CHALLENGES,
+  TOTAL_XP,
   checkQuest,
   createShell,
+  evaluateCheck,
   executeLine,
   formatPrompt,
+  getChallenge,
   getChapter,
   getQuest,
-  levelFromXp,
+  type Chapter,
+  type ShellState,
 } from "@/engine";
-import type { ShellState } from "@/engine";
 import { GUEST_KEY } from "@/lib/player";
 import TerminalView, { type TerminalResult } from "./TerminalView";
 import TopBar from "./TopBar";
@@ -24,14 +27,23 @@ interface User {
   id: number;
   email: string;
   name: string;
+  role: string;
+}
+
+interface Classroom {
+  id: number;
+  name: string;
+  code: string;
+  chapters: number[];
+  teacherName: string;
 }
 
 interface SavedProgress {
   completed: string[];
   activeQuest: string | null;
+  challenges: string[];
+  activeChallenge: string | null;
 }
-
-const FIRST_QUEST = ALL_QUESTS[0].id;
 
 function validQuestIds(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
@@ -42,9 +54,27 @@ function validQuestIds(ids: unknown): string[] {
   return [...seen];
 }
 
-function firstIncomplete(completed: string[]): string {
+function validChallengeIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (typeof id === "string" && getChallenge(id)) seen.add(id);
+  }
+  return [...seen];
+}
+
+function visibleFrom(classroom: Classroom | null): Chapter[] {
+  if (classroom && classroom.chapters.length > 0) {
+    const allowed = new Set(classroom.chapters);
+    const list = CHAPTERS.filter((c) => allowed.has(c.id));
+    if (list.length > 0) return list;
+  }
+  return CHAPTERS;
+}
+
+function firstIncomplete(quests: { id: string }[], completed: string[]): string {
   const done = new Set(completed);
-  return ALL_QUESTS.find((q) => !done.has(q.id))?.id ?? ALL_QUESTS[ALL_QUESTS.length - 1].id;
+  return quests.find((q) => !done.has(q.id))?.id ?? quests[quests.length - 1]?.id ?? ALL_QUESTS[0].id;
 }
 
 export default function Workspace() {
@@ -53,63 +83,117 @@ export default function Workspace() {
 
   const [terminalKey, setTerminalKey] = useState(0);
   const [user, setUser] = useState<User | null>(null);
+  const [classroom, setClassroom] = useState<Classroom | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
-  const [activeQuestId, setActiveQuestId] = useState<string>(FIRST_QUEST);
+  const [completedChallenges, setCompletedChallenges] = useState<string[]>([]);
+  const [activeQuestId, setActiveQuestId] = useState<string>(ALL_QUESTS[0].id);
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [streak, setStreak] = useState(0);
   const [hintOpen, setHintOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Refs mirror the state so the terminal callback always sees fresh values.
   const userRef = useRef<User | null>(null);
+  const classroomRef = useRef<Classroom | null>(null);
   const completedRef = useRef<string[]>([]);
-  const activeRef = useRef<string>(FIRST_QUEST);
+  const challengesRef = useRef<string[]>([]);
+  const activeQuestRef = useRef<string>(ALL_QUESTS[0].id);
+  const activeChallengeRef = useRef<string | null>(null);
 
-  const persist = useCallback((comp: string[], active: string) => {
-    if (userRef.current) {
-      fetch("/api/progress", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ completed: comp, activeQuest: active }),
-      }).catch(() => {});
-    } else {
-      try {
-        localStorage.setItem(GUEST_KEY, JSON.stringify({ completed: comp, activeQuest: active }));
-      } catch {
-        /* storage may be unavailable */
+  const persist = useCallback(
+    (
+      comp: string[],
+      activeQ: string | null,
+      chals: string[],
+      activeC: string | null,
+    ) => {
+      if (userRef.current) {
+        fetch("/api/progress", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            completed: comp,
+            activeQuest: activeQ,
+            challenges: chals,
+            activeChallenge: activeC,
+          }),
+        })
+          .then((r) => r.json())
+          .then((data: { progress?: { streak?: number } }) => {
+            if (typeof data.progress?.streak === "number") setStreak(data.progress.streak);
+          })
+          .catch(() => {});
+      } else {
+        try {
+          localStorage.setItem(
+            GUEST_KEY,
+            JSON.stringify({
+              completed: comp,
+              activeQuest: activeQ,
+              challenges: chals,
+              activeChallenge: activeC,
+            }),
+          );
+        } catch {
+          /* storage may be unavailable */
+        }
       }
-    }
-  }, []);
+    },
+    [],
+  );
 
   // Load saved progress (account) or local guest progress on first mount.
-  // A ?quest=ID link (from the dashboard or a chapter page) picks that quest.
   useEffect(() => {
     let cancelled = false;
     const requestedParam =
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search).get("quest")
         : null;
-    const requested = requestedParam && getQuest(requestedParam) ? requestedParam : null;
+    const requested = requestedParam;
     (async () => {
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
         const data = (await res.json()) as {
           user: User | null;
-          progress: SavedProgress | null;
+          progress: (Partial<SavedProgress> & { streak?: number }) | null;
+          classroom: Classroom | null;
         };
         if (cancelled) return;
         if (data.user) {
+          const vis = visibleFrom(data.classroom ?? null);
+          const visQuests = vis.flatMap((c) => c.quests);
           const comp = validQuestIds(data.progress?.completed);
-          const active =
-            requested ??
-            (data.progress?.activeQuest && getQuest(data.progress.activeQuest)
+          const chals = validChallengeIds(data.progress?.challenges);
+          const reqChallenge =
+            requested && getChallenge(requested) ? requested : null;
+          const reqQuest =
+            requested && getQuest(requested) && visQuests.some((q) => q.id === requested)
+              ? requested
+              : null;
+          const activeQuest =
+            reqQuest ??
+            (data.progress?.activeQuest &&
+            visQuests.some((q) => q.id === data.progress?.activeQuest)
               ? data.progress.activeQuest
-              : firstIncomplete(comp));
+              : firstIncomplete(visQuests, comp));
+          const activeChallenge =
+            reqChallenge ??
+            (data.progress?.activeChallenge && getChallenge(data.progress.activeChallenge)
+              ? data.progress.activeChallenge
+              : null);
           userRef.current = data.user;
-          setUser(data.user);
+          classroomRef.current = data.classroom ?? null;
           completedRef.current = comp;
+          challengesRef.current = chals;
+          activeQuestRef.current = activeQuest;
+          activeChallengeRef.current = activeChallenge;
+          setUser(data.user);
+          setClassroom(data.classroom ?? null);
           setCompleted(comp);
-          activeRef.current = active;
-          setActiveQuestId(active);
-          if (requested) persist(comp, active);
+          setCompletedChallenges(chals);
+          setActiveQuestId(activeQuest);
+          setActiveChallengeId(activeChallenge);
+          setStreak(data.progress?.streak ?? 0);
+          if (requested) persist(comp, activeQuest, chals, activeChallenge);
           return;
         }
       } catch {
@@ -119,27 +203,49 @@ export default function Workspace() {
       try {
         const raw = localStorage.getItem(GUEST_KEY);
         if (raw) {
-          const saved = JSON.parse(raw) as SavedProgress;
+          const saved = JSON.parse(raw) as Partial<SavedProgress>;
           const comp = validQuestIds(saved?.completed);
-          const active =
-            requested ??
+          const chals = validChallengeIds(saved?.challenges);
+          const reqChallenge = requested && getChallenge(requested) ? requested : null;
+          const reqQuest = requested && getQuest(requested) ? requested : null;
+          const activeQuest =
+            reqQuest ??
             (saved?.activeQuest && getQuest(saved.activeQuest)
               ? saved.activeQuest
-              : firstIncomplete(comp));
+              : firstIncomplete(ALL_QUESTS, comp));
+          const activeChallenge =
+            reqChallenge ??
+            (saved?.activeChallenge && getChallenge(saved.activeChallenge)
+              ? saved.activeChallenge
+              : null);
           completedRef.current = comp;
+          challengesRef.current = chals;
+          activeQuestRef.current = activeQuest;
+          activeChallengeRef.current = activeChallenge;
           setCompleted(comp);
-          activeRef.current = active;
-          setActiveQuestId(active);
-          if (requested) persist(comp, active);
+          setCompletedChallenges(chals);
+          setActiveQuestId(activeQuest);
+          setActiveChallengeId(activeChallenge);
+          if (requested) persist(comp, activeQuest, chals, activeChallenge);
           return;
         }
       } catch {
         /* ignore corrupt guest data */
       }
       if (requested) {
-        activeRef.current = requested;
-        setActiveQuestId(requested);
-        persist(completedRef.current, requested);
+        if (getChallenge(requested)) {
+          activeChallengeRef.current = requested;
+          setActiveChallengeId(requested);
+        } else if (getQuest(requested)) {
+          activeQuestRef.current = requested;
+          setActiveQuestId(requested);
+        }
+        persist(
+          completedRef.current,
+          activeQuestRef.current,
+          challengesRef.current,
+          activeChallengeRef.current,
+        );
       }
     })();
     return () => {
@@ -147,7 +253,6 @@ export default function Workspace() {
     };
   }, [persist]);
 
-  // The terminal calls this for every entered line.
   const execute = useCallback(
     (line: string): TerminalResult => {
       const shell = shellRef.current!;
@@ -156,21 +261,40 @@ export default function Workspace() {
       let notice: string | undefined;
 
       if (record) {
-        const quest = getQuest(activeRef.current);
+        const ctx = { shell, record };
+        const activeChallenge = activeChallengeRef.current;
+        if (activeChallenge) {
+          const challenge = getChallenge(activeChallenge);
+          if (
+            challenge &&
+            !challengesRef.current.includes(challenge.id) &&
+            evaluateCheck(challenge.check, ctx)
+          ) {
+            const next = [...challengesRef.current, challenge.id];
+            challengesRef.current = next;
+            setCompletedChallenges(next);
+            persist(completedRef.current, activeQuestRef.current, next, activeChallenge);
+            notice = `Challenge complete: ${challenge.title} (+${challenge.xp} XP)`;
+          }
+          return { ...res, notice };
+        }
+
+        const quest = getQuest(activeQuestRef.current);
         if (
           quest &&
           !completedRef.current.includes(quest.id) &&
-          checkQuest(quest, { shell, record })
+          checkQuest(quest, ctx)
         ) {
           const next = [...completedRef.current, quest.id];
           completedRef.current = next;
           setCompleted(next);
-          // Move to the next unfinished quest so the player can keep typing.
-          const nextId = ALL_QUESTS.find((q) => !next.includes(q.id))?.id ?? quest.id;
-          activeRef.current = nextId;
+          const visibleQuests = visibleFrom(classroomRef.current).flatMap((c) => c.quests);
+          const pool = visibleQuests.some((q) => q.id === quest.id) ? visibleQuests : ALL_QUESTS;
+          const nextId = firstIncomplete(pool, next);
+          activeQuestRef.current = nextId;
           setActiveQuestId(nextId);
           setHintOpen(false);
-          persist(next, nextId);
+          persist(next, nextId, challengesRef.current, null);
           notice = `Quest complete: ${quest.title} (+${quest.xp} XP)`;
         }
       }
@@ -183,20 +307,36 @@ export default function Workspace() {
 
   const selectQuest = useCallback(
     (id: string) => {
+      if (getChallenge(id)) {
+        // Challenges are open to everyone, even students in limited classes.
+        activeChallengeRef.current = id;
+        setActiveChallengeId(id);
+        setHintOpen(false);
+        setSidebarOpen(false);
+        persist(completedRef.current, activeQuestRef.current, challengesRef.current, id);
+        return;
+      }
       if (!getQuest(id)) return;
-      activeRef.current = id;
+      const allowed = visibleFrom(classroomRef.current).some((c) =>
+        c.quests.some((q) => q.id === id),
+      );
+      if (!allowed) return;
+      activeQuestRef.current = id;
+      activeChallengeRef.current = null;
       setActiveQuestId(id);
+      setActiveChallengeId(null);
       setHintOpen(false);
       setSidebarOpen(false);
-      persist(completedRef.current, id);
+      persist(completedRef.current, id, challengesRef.current, null);
     },
     [persist],
   );
 
   const nextQuest = useCallback(() => {
-    const idx = ALL_QUESTS.findIndex((q) => q.id === activeRef.current);
-    const after = ALL_QUESTS.slice(idx + 1).find((q) => !completedRef.current.includes(q.id));
-    const target = after ?? ALL_QUESTS.find((q) => !completedRef.current.includes(q.id));
+    const pool = visibleFrom(classroomRef.current).flatMap((c) => c.quests);
+    const idx = pool.findIndex((q) => q.id === activeQuestRef.current);
+    const after = pool.slice(idx + 1).find((q) => !completedRef.current.includes(q.id));
+    const target = after ?? pool.find((q) => !completedRef.current.includes(q.id));
     if (target) selectQuest(target.id);
   }, [selectQuest]);
 
@@ -214,17 +354,37 @@ export default function Workspace() {
     window.location.assign("/");
   }, []);
 
-  const completedSet = useMemo(() => new Set(completed), [completed]);
-  const xp = useMemo(
-    () => completed.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0),
-    [completed],
+  const visibleChapters = useMemo(() => visibleFrom(classroom), [classroom]);
+  const visibleQuests = useMemo(
+    () => visibleChapters.flatMap((c) => c.quests),
+    [visibleChapters],
   );
-  const badges = useMemo(() => badgesFromCompleted(completed), [completed]);
-  void levelFromXp;
+  const completedSet = useMemo(() => new Set(completed), [completed]);
+  const challengesSet = useMemo(() => new Set(completedChallenges), [completedChallenges]);
+  const xp = useMemo(
+    () =>
+      completed.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0) +
+      completedChallenges.reduce((sum, id) => sum + (getChallenge(id)?.xp ?? 0), 0),
+    [completed, completedChallenges],
+  );
+  const badges = useMemo(
+    () => visibleChapters.filter((c) => c.quests.every((q) => completedSet.has(q.id))),
+    [completedSet, visibleChapters],
+  );
+  const totalXp =
+    visibleQuests.reduce((sum, q) => sum + q.xp, 0) +
+    CHALLENGES.reduce((sum, c) => sum + c.xp, 0);
+  const baseTotalXp = Math.max(TOTAL_XP, totalXp);
 
-  const quest = getQuest(activeQuestId) ?? ALL_QUESTS[0];
+  const activeId = activeChallengeId ?? activeQuestId;
+  const activeChallenge = activeChallengeId ? getChallenge(activeChallengeId) : undefined;
+  const quest = getQuest(activeQuestId) ?? visibleQuests[0] ?? ALL_QUESTS[0];
   const chapter = getChapter(quest.chapter)!;
-  const isDone = completedSet.has(quest.id);
+  const isDone = activeChallenge
+    ? challengesSet.has(activeChallenge.id)
+    : completedSet.has(quest.id);
+  const hasNextQuest =
+    visibleQuests.some((q) => !completedSet.has(q.id)) || completed.length < ALL_QUESTS.length;
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-ink-950 text-slate-200">
@@ -232,7 +392,11 @@ export default function Workspace() {
         user={user}
         xp={xp}
         completedCount={completed.length}
+        questCount={visibleQuests.length}
+        totalXp={baseTotalXp}
         badges={badges}
+        badgeCount={visibleChapters.length}
+        streak={streak}
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
         onLogout={logout}
       />
@@ -247,22 +411,49 @@ export default function Workspace() {
         )}
 
         <Sidebar
+          chapters={visibleChapters}
           completed={completedSet}
-          activeQuestId={activeQuestId}
+          challenges={challengesSet}
+          activeId={activeId}
           onSelect={selectQuest}
           open={sidebarOpen}
         />
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <QuestCard
-            quest={quest}
-            chapter={chapter}
-            completed={isDone}
-            hintOpen={hintOpen}
-            onToggleHint={() => setHintOpen((h) => !h)}
-            onNext={nextQuest}
-            hasNext={completed.length < QUEST_COUNT}
-          />
+          {activeChallenge ? (
+            <QuestCard
+              eyebrow={`Open challenge · ${activeChallenge.topic}`}
+              icon="🔥"
+              title={activeChallenge.title}
+              brief={activeChallenge.brief}
+              xp={activeChallenge.xp}
+              completed={isDone}
+              hasNext={false}
+            />
+          ) : (
+            <QuestCard
+              eyebrow={`Chapter ${chapter.id} · ${chapter.title}`}
+              icon={chapter.icon}
+              title={quest.title}
+              brief={quest.brief}
+              xp={quest.xp}
+              completed={isDone}
+              hint={quest.hint}
+              hintOpen={hintOpen}
+              onToggleHint={() => setHintOpen((h) => !h)}
+              onNext={nextQuest}
+              hasNext={hasNextQuest}
+            />
+          )}
+
+          {classroom && (
+            <div className="border-b border-edge bg-mint-400/5 px-4 py-1.5 text-[11px] text-mint-200/90 sm:px-5">
+              Class: <span className="font-medium">{classroom.name}</span> · code{" "}
+              <span className="font-mono">{classroom.code}</span> · Teacher:{" "}
+              {classroom.teacherName} · This class covers {classroom.chapters.length} chapter
+              {classroom.chapters.length === 1 ? "" : "s"}. Open challenges are always available.
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 border-b border-edge bg-ink-900/40 px-4 py-1.5 text-[11px] text-slate-500 sm:px-5">
             <span className="truncate">
