@@ -1,25 +1,33 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CHAPTERS, QUEST_COUNT } from "@/engine";
+import { CHALLENGES, type Chapter } from "@/engine";
 
 interface Props {
+  chapters: Chapter[];
   completed: Set<string>;
-  activeQuestId: string;
+  challenges: Set<string>;
+  activeId: string;
   onSelect: (id: string) => void;
   open: boolean;
 }
 
-export default function Sidebar({ completed, activeQuestId, onSelect, open }: Props) {
+export default function Sidebar({
+  chapters,
+  completed,
+  challenges,
+  activeId,
+  onSelect,
+  open,
+}: Props) {
   const [query, setQuery] = useState("");
   const [openChapters, setOpenChapters] = useState<Set<number>>(() => {
-    const active = CHAPTERS.find((c) => c.quests.some((q) => q.id === activeQuestId));
+    const active = chapters.find((c) => c.quests.some((q) => q.id === activeId));
     return new Set(active ? [active.id] : []);
   });
 
-  // Always keep the chapter of the active quest open.
   useEffect(() => {
-    const active = CHAPTERS.find((c) => c.quests.some((q) => q.id === activeQuestId));
+    const active = chapters.find((c) => c.quests.some((q) => q.id === activeId));
     if (!active) return;
     setOpenChapters((prev) => {
       if (prev.has(active.id)) return prev;
@@ -27,21 +35,34 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
       next.add(active.id);
       return next;
     });
-  }, [activeQuestId]);
+  }, [activeId, chapters]);
 
   const q = query.trim().toLowerCase();
+  const totalQuests = useMemo(
+    () => chapters.reduce((sum, ch) => sum + ch.quests.length, 0),
+    [chapters],
+  );
 
   const filtered = useMemo(() => {
-    if (!q) return CHAPTERS;
-    return CHAPTERS.map((ch) => {
-      const chapterHit = `${ch.title} ${ch.subtitle} ${ch.badge}`.toLowerCase().includes(q);
-      const quests = chapterHit
-        ? ch.quests
-        : ch.quests.filter((quest) =>
-            `${quest.title} ${quest.brief}`.toLowerCase().includes(q),
-          );
-      return { ...ch, quests };
-    }).filter((ch) => ch.quests.length > 0);
+    if (!q) return chapters;
+    return chapters
+      .map((ch) => {
+        const chapterHit = `${ch.title} ${ch.subtitle} ${ch.badge}`.toLowerCase().includes(q);
+        const quests = chapterHit
+          ? ch.quests
+          : ch.quests.filter((quest) =>
+              `${quest.title} ${quest.brief}`.toLowerCase().includes(q),
+            );
+        return { ...ch, quests };
+      })
+      .filter((ch) => ch.quests.length > 0);
+  }, [chapters, q]);
+
+  const filteredChallenges = useMemo(() => {
+    if (!q) return CHALLENGES;
+    return CHALLENGES.filter((c) =>
+      `${c.title} ${c.brief} ${c.topic}`.toLowerCase().includes(q),
+    );
   }, [q]);
 
   const toggleChapter = (id: number) => {
@@ -52,6 +73,11 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
       return next;
     });
   };
+
+  const doneQuests = chapters.reduce(
+    (sum, ch) => sum + ch.quests.filter((quest) => completed.has(quest.id)).length,
+    0,
+  );
 
   return (
     <aside
@@ -65,7 +91,7 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
             Quests
           </span>
           <span className="text-[11px] tabular-nums text-slate-500">
-            {completed.size}/{QUEST_COUNT} done
+            {doneQuests}/{totalQuests} done
           </span>
         </div>
         <input
@@ -83,7 +109,7 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
           const doneCount = ch.quests.filter((quest) => completed.has(quest.id)).length;
           const badgeEarned = doneCount === ch.quests.length && ch.quests.length > 0;
           const expanded = q ? true : openChapters.has(ch.id);
-          const hasActive = ch.quests.some((quest) => quest.id === activeQuestId);
+          const hasActive = ch.quests.some((quest) => quest.id === activeId);
 
           return (
             <div
@@ -126,7 +152,7 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
                 <ul className="space-y-0.5 border-t border-edge/70 p-1.5">
                   {ch.quests.map((quest) => {
                     const done = completed.has(quest.id);
-                    const active = quest.id === activeQuestId;
+                    const active = quest.id === activeId;
                     return (
                       <li key={quest.id}>
                         <button
@@ -170,7 +196,60 @@ export default function Sidebar({ completed, activeQuestId, onSelect, open }: Pr
           );
         })}
 
-        {filtered.length === 0 && (
+        {filteredChallenges.length > 0 && (
+          <div className="mt-3 rounded-lg border border-amber-400/20 bg-ink-850">
+            <div className="flex items-center justify-between border-b border-edge/70 px-3 py-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+                🔥 Open challenges
+              </span>
+              <span className="text-[11px] tabular-nums text-slate-500">
+                {CHALLENGES.filter((c) => challenges.has(c.id)).length}/{CHALLENGES.length}
+              </span>
+            </div>
+            <ul className="space-y-0.5 p-1.5">
+              {filteredChallenges.map((c) => {
+                const done = challenges.has(c.id);
+                const active = c.id === activeId;
+                return (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(c.id)}
+                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors ${
+                        active
+                          ? "bg-amber-400/10 text-amber-200 ring-1 ring-inset ring-amber-400/30"
+                          : "text-slate-400 hover:bg-ink-800 hover:text-slate-200"
+                      }`}
+                    >
+                      <span
+                        className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border text-[10px] leading-none ${
+                          done
+                            ? "border-amber-400/60 bg-amber-400/20 text-amber-300"
+                            : "border-slate-600 text-transparent"
+                        }`}
+                        aria-hidden
+                      >
+                        ✓
+                      </span>
+                      <span
+                        className={`min-w-0 flex-1 truncate ${
+                          done ? "text-slate-500 line-through decoration-slate-700" : ""
+                        }`}
+                      >
+                        {c.title}
+                      </span>
+                      <span className="shrink-0 text-[10px] tabular-nums text-slate-600">
+                        {c.xp} XP
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {filtered.length === 0 && filteredChallenges.length === 0 && (
           <p className="px-3 py-8 text-center text-sm text-slate-500">
             No quests match “{query}”.
           </p>
