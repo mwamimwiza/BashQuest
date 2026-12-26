@@ -30,13 +30,15 @@ The **Learn** page (`/learn`) has one lesson per chapter, links to practice ques
 | --- | --- | --- |
 | **Guest** | Open the site | Practice all chapters and challenges. Progress stays in the browser. Export a save code. |
 | **Student** | Enter a class code and a name at `/login` → Join class | See only the chapters picked by the teacher, plus all open challenges. Progress is saved to the account. Import a guest save code to bring old progress into the class. |
-| **Teacher** | Account created by an admin | Create classes with selected chapters, share class codes, see student progress and leaderboard (XP, quests, challenges, badges, streak, last active), download a CSV class report, generate student passwords, answer reset requests. |
+| **Teacher** | Account created by an admin | Create classes with selected chapters, edit a class later, share class codes, see student progress and leaderboard (XP, quests, challenges, badges, streak, last active), download a CSV class report, generate student passwords, answer reset requests. |
 | **Admin** | Built-in account, see below | Create teacher accounts, answer teacher reset requests, create/download/restore server backups. |
 
 ### Classrooms
 
 - A teacher creates a class (name + chapters). The system makes a 6-character **class code**.
 - Students join with the class code and a name. Students in a class only see the selected chapters; guests see all chapters.
+- The teacher can click **Edit class** on a class to fix its name or chapter list. After saving, every student in that class gets a notification that says what changed (name, chapters added, chapters removed).
+- **Notification bell**: every signed-in user sees a bell icon in the top bar. It shows a red counter for unread notifications and opens the list when clicked. Students see class updates there. Teachers see a notice there each time a student joins their class (and when the admin resets their password).
 - The teacher page shows the class code, covered chapters, students ranked by XP, and a **CSV report** (one row per student).
 
 ### Password reset without email
@@ -95,6 +97,7 @@ Set `BASHQUEST_ADMIN_EMAIL` and `BASHQUEST_ADMIN_PASSWORD` before the first star
 4. In another browser or private window, open `/login` → **Join class** with the code and a student name.
 5. Solve quests in the terminal. The teacher page shows XP, streak and progress.
 6. A guest can export a save code from the Dashboard and import it in a student account.
+7. On the teacher page, click **Edit class** to fix the name or chapters. The student sees the change in the notification bell.
 
 Other scripts: `npm run typecheck`, `npm run build`.
 
@@ -210,17 +213,17 @@ src/
     learn/page.tsx           guided lessons and cheat sheet
     login/page.tsx           teacher/admin sign in, student sign in, join class, reset request
     settings/page.tsx        name, password, delete account
-    teacher/page.tsx         classes, students, leaderboard, CSV report, reset requests
+    teacher/page.tsx         classes, edit class, students, leaderboard, CSV report, reset requests
     admin/page.tsx           teacher accounts, reset requests, server backups
     chapters/[id]/page.tsx   chapter details
     api/auth/...             login, logout, current user (register is closed)
     api/progress/route.ts    load and save progress
     api/account/route.ts     change name/password, delete account
-    api/teacher/...          join, classes, class detail, CSV report, reset student
+    api/teacher/...          join, classes, class detail/edit, CSV report, reset student
     api/reset-requests/...   create and handle reset requests
     api/admin/...            teachers, actions, backups, backup download
     api/notifications/...    list notifications, mark all read
-  components/                AppNav, TopBar, Sidebar, QuestCard, Workspace, Dashboard
+  components/                AppNav, TopBar, Sidebar, QuestCard, Workspace, Dashboard, NotificationBell
   engine/
     vfs.ts, fixtures.ts, parser.ts, interpreter.ts, script.ts
     commands.ts, cmds-shell.ts, cmds-system.ts, cmds-net.ts, cmds-tools.ts
@@ -236,7 +239,7 @@ Dockerfile, docker-compose.yml
 
 ## Suggested next features
 
-Already built: classrooms with class codes and selected chapters, teacher reports (on-screen + CSV), leaderboards and streaks, notification-based password reset, account settings, guided lessons and cheat sheet, open challenges, server backups.
+Already built: classrooms with class codes and selected chapters, class editing with student notifications, notification bell for all signed-in users, teacher reports (on-screen + CSV), leaderboards and streaks, notification-based password reset, account settings, guided lessons and cheat sheet, open challenges, server backups.
 
 Not built yet:
 
