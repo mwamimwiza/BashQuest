@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { levelFromXp, type Chapter } from "@/engine";
+import NotificationBell from "./NotificationBell";
 
 interface Props {
   user: { name: string; email: string; role?: string } | null;
@@ -136,6 +137,7 @@ export default function TopBar({
 
       {user ? (
         <div className="flex shrink-0 items-center gap-2">
+          <NotificationBell />
           <Link
             href="/settings"
             className="hidden text-right leading-tight sm:block"
