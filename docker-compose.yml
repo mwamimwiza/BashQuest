@@ -1,0 +1,23 @@
+# Easy install with Docker Compose:
+#
+#   docker compose up -d --build
+#   open http://localhost:3000
+#
+# Your accounts and progress are stored in the named volume "bashquest-data".
+# Stop with: docker compose down   (add -v only if you want to delete the data)
+
+services:
+  bashquest:
+    build: .
+    image: bashquest:latest
+    container_name: bashquest
+    ports:
+      - "3000:3000"
+    environment:
+      BASHQUEST_DATA_DIR: /app/data
+    volumes:
+      - bashquest-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  bashquest-data:

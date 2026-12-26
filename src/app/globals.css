@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #070b10;
+  --color-ink-900: #0b1118;
+  --color-ink-850: #0e151e;
+  --color-ink-800: #121b26;
+  --color-ink-700: #1a2735;
+  --color-edge: #1e2a38;
+  --color-mint-300: #6ee7b7;
+  --color-mint-400: #34d399;
+  --color-mint-500: #10b981;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-ink-950);
+  color: #e2e8f0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Slim scrollbars for the quest list */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #243447 transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: #243447;
+  border-radius: 8px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* xterm fills its container */
+.terminal-host {
+  padding: 10px 12px;
+}
+.terminal-host .xterm {
+  height: 100%;
+}
+.terminal-host .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: #243447 transparent;
+}
+
+@keyframes quest-pop {
+  0% {
+    transform: translateY(6px) scale(0.98);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+.animate-pop {
+  animation: quest-pop 0.25s ease-out;
+}
