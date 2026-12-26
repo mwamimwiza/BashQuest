@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import NotificationBell from "./NotificationBell";
+import ThemeToggle from "./ThemeToggle";
 
 interface Props {
   role?: string | null;
@@ -22,7 +23,10 @@ export default function AppNav({ role, active, right }: Props) {
 
   return (
     <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-edge bg-ink-900 px-3 sm:px-5">
-      <Link href="/" className="flex shrink-0 items-center gap-2">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="BashQuest home">
         <span className="grid h-8 w-8 place-items-center rounded-md border border-mint-400/30 bg-mint-400/10 font-mono text-xs font-bold text-mint-400">
           $_
         </span>
@@ -33,11 +37,15 @@ export default function AppNav({ role, active, right }: Props) {
           <span className="block text-[11px] text-slate-500">Linux terminal trainer</span>
         </span>
       </Link>
-      <nav className="thin-scroll ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
+      <nav
+        aria-label="Main navigation"
+        className="thin-scroll ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs"
+      >
         {links.map((l) => (
           <Link
             key={l.key}
             href={l.href}
+            aria-current={active === l.key ? "page" : undefined}
             className={`whitespace-nowrap rounded-md px-2.5 py-1.5 transition-colors ${
               active === l.key
                 ? "bg-mint-400/10 font-medium text-mint-300 ring-1 ring-inset ring-mint-400/30"
@@ -50,6 +58,7 @@ export default function AppNav({ role, active, right }: Props) {
       </nav>
       <div className="flex shrink-0 items-center gap-2">
         {role ? <NotificationBell /> : null}
+        <ThemeToggle />
         {right}
       </div>
     </header>

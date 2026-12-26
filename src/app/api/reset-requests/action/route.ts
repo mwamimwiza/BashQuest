@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePassword, getCurrentUser, hashPassword } from "@/lib/auth";
 import { addNotification, getDb } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
+import { canAccessStudent } from "@/lib/classes";
 
 /** Approve (generate a new password) or reject a pending reset request. */
 export async function POST(req: NextRequest) {
@@ -44,7 +46,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (user.role === "teacher") {
-    if (row.userRole !== "student" || row.teacherId !== user.id) {
+    if (row.userRole !== "student" || !canAccessStudent(user, row.user_id)) {
       return NextResponse.json({ error: "This request is not for your student." }, { status: 403 });
     }
   } else if (row.userRole !== "teacher") {
@@ -62,6 +64,7 @@ export async function POST(req: NextRequest) {
       "password",
       "Your password reset request was rejected. Ask your teacher or admin for help.",
     );
+    logAudit("reset.reject", `user=${row.userName}`, user, req);
     return NextResponse.json({ ok: true, status: "rejected" });
   }
 
@@ -78,5 +81,6 @@ export async function POST(req: NextRequest) {
     "password",
     `Your password was reset. Ask ${user.name} for the new password, then change it in Settings.`,
   );
+  logAudit("reset.approve", `user=${row.userName}`, user, req);
   return NextResponse.json({ ok: true, status: "resolved", password, name: row.userName });
 }

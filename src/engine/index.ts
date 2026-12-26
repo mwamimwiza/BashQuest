@@ -14,7 +14,8 @@ export { createFixture } from "./fixtures";
 export { parseLine, expandVars, globToRegExp } from "./parser";
 export { COMMANDS, COMMAND_NAMES, expandGlobs } from "./commands";
 export { PACKAGE_CATALOG } from "./cmds-system";
-export { createShell, executeLine, formatPrompt } from "./interpreter";
+export { createShell, executeLine, formatPrompt, splitBackground } from "./interpreter";
+export { splitXargsWords, shellQuote } from "./cmds-more";
 export {
   CHAPTERS,
   ALL_QUESTS,
@@ -38,4 +39,13 @@ export {
   challengeXpFromCompleted,
 } from "./challenges";
 export type { Challenge } from "./challenges";
-export type { CommandRecord, ExecResult, ShellState, VfsNode, FileNode, DirNode } from "./types";
+export type {
+  CommandRecord,
+  ExecResult,
+  ShellState,
+  VfsNode,
+  FileNode,
+  DirNode,
+  Job,
+  ServiceState,
+} from "./types";

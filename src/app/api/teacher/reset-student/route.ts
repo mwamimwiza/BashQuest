@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePassword, getCurrentUser, hashPassword } from "@/lib/auth";
 import { addNotification, getDb } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
+import { canAccessStudent } from "@/lib/classes";
 
 /** Teacher generates a new random password for a student in one of their classes. */
 export async function POST(req: NextRequest) {
@@ -17,16 +19,10 @@ export async function POST(req: NextRequest) {
   const studentId = Number(body.userId);
   const db = getDb();
   const row = db
-    .prepare(
-      `SELECT u.id, u.name, c.teacher_id
-       FROM users u
-       JOIN class_members m ON m.user_id = u.id
-       JOIN classes c ON c.id = m.class_id
-       WHERE u.id = ? AND u.role = 'student'`,
-    )
-    .get(studentId) as { id: number; name: string; teacher_id: number } | undefined;
+    .prepare("SELECT id, name FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId) as { id: number; name: string } | undefined;
   if (!row) return NextResponse.json({ error: "Student not found." }, { status: 404 });
-  if (user.role === "teacher" && row.teacher_id !== user.id) {
+  if (user.role === "teacher" && !canAccessStudent(user, row.id)) {
     return NextResponse.json({ error: "This student is not in your class." }, { status: 403 });
   }
 
@@ -39,5 +35,6 @@ export async function POST(req: NextRequest) {
     "UPDATE reset_requests SET status = 'resolved', resolved_at = ?, resolved_by = ? WHERE user_id = ? AND status = 'pending'",
   ).run(Date.now(), user.id, row.id);
   addNotification(row.id, "password", "Your teacher generated a new password for you.");
+  logAudit("student.reset", `student=${row.name}`, user, req);
   return NextResponse.json({ password, name: row.name });
 }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { addNotification, getDb } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
+import { clientIp, rateLimit, tooMany } from "@/lib/rateLimit";
 
 interface RequestRow {
   id: number;
@@ -57,6 +59,8 @@ export async function GET() {
 
 /** A user (or someone on their behalf) asks a teacher or admin for a password reset. */
 export async function POST(req: NextRequest) {
+  const limit = rateLimit(`reset:${clientIp(req)}`, 10, 10 * 60 * 1000);
+  if (!limit.ok) return tooMany(limit.retryAfter);
   let body: { classCode?: unknown; name?: unknown; email?: unknown; note?: unknown };
   try {
     body = await req.json();
@@ -140,6 +144,7 @@ export async function POST(req: NextRequest) {
       "reset",
       `${target.name} asked for a password reset${place}.${note ? ` Note: ${note}` : ""}`,
     );
+    logAudit("reset.request", `${target.role}=${target.name}${place}`, null, req);
   }
   return NextResponse.json({
     ok: true,

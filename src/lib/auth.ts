@@ -106,21 +106,15 @@ export interface ClassroomInfo {
   teacherName: string;
 }
 
-/** Class joined by a student, or null for guests, teachers and admins. */
-export function getStudentClass(user: SessionUser): ClassroomInfo | null {
-  if (user.role !== "student") return null;
-  const row = getDb()
-    .prepare(
-      `SELECT c.id, c.name, c.code, c.chapters, t.name AS teacherName
-       FROM class_members m
-       JOIN classes c ON c.id = m.class_id
-       JOIN users t ON t.id = c.teacher_id
-       WHERE m.user_id = ?`,
-    )
-    .get(user.id) as
-    | { id: number; name: string; code: string; chapters: string; teacherName: string }
-    | undefined;
-  if (!row) return null;
+interface ClassRow {
+  id: number;
+  name: string;
+  code: string;
+  chapters: string;
+  teacherName: string;
+}
+
+function rowToClass(row: ClassRow): ClassroomInfo {
   let chapters: number[] = [];
   try {
     const parsed = JSON.parse(row.chapters);
@@ -129,4 +123,53 @@ export function getStudentClass(user: SessionUser): ClassroomInfo | null {
     chapters = [];
   }
   return { id: row.id, name: row.name, code: row.code, chapters, teacherName: row.teacherName };
+}
+
+/** Every class a student belongs to, oldest join first. */
+export function getStudentClasses(userId: number): ClassroomInfo[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT c.id, c.name, c.code, c.chapters, t.name AS teacherName
+       FROM class_members m
+       JOIN classes c ON c.id = m.class_id
+       JOIN users t ON t.id = c.teacher_id
+       WHERE m.user_id = ?
+       ORDER BY m.joined_at, c.id`,
+    )
+    .all(userId) as ClassRow[];
+  return rows.map(rowToClass);
+}
+
+/** The active class of a student, or null for guests, teachers and admins. */
+export function getStudentClass(user: SessionUser): ClassroomInfo | null {
+  if (user.role !== "student") return null;
+  const classes = getStudentClasses(user.id);
+  if (classes.length === 0) return null;
+  const row = getDb()
+    .prepare("SELECT active_class_id FROM users WHERE id = ?")
+    .get(user.id) as { active_class_id: number | null } | undefined;
+  return classes.find((c) => c.id === row?.active_class_id) ?? classes[0];
+}
+
+/** True when the user may manage a class (admin, owner teacher or co-teacher). */
+export function canManageClass(
+  user: { id: number; role: string },
+  cls: { id?: number; teacher_id: number },
+): boolean {
+  if (user.role === "admin") return true;
+  if (user.role !== "teacher") return false;
+  if (cls.teacher_id === user.id) return true;
+  if (cls.id === undefined) return false;
+  const row = getDb()
+    .prepare("SELECT 1 FROM class_teachers WHERE class_id = ? AND user_id = ?")
+    .get(cls.id, user.id);
+  return !!row;
+}
+
+/** Only the owner teacher (or an admin) may move or delete a class. */
+export function isClassOwner(
+  user: { id: number; role: string },
+  cls: { teacher_id: number },
+): boolean {
+  return user.role === "admin" || (user.role === "teacher" && cls.teacher_id === user.id);
 }

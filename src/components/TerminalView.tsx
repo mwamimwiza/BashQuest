@@ -5,6 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { ExecResult } from "@/engine";
+import type { ITheme } from "@xterm/xterm";
 
 export interface TerminalResult extends ExecResult {
   /** Optional green message shown after the command output (quest completed). */
@@ -17,6 +18,50 @@ interface Props {
 }
 
 const RESET_SCREEN = "\x1b[2J\x1b[3J\x1b[H";
+
+const DARK_THEME: ITheme = {
+  background: "#0b1118",
+  foreground: "#d5e2ef",
+  cursor: "#34d399",
+  cursorAccent: "#0b1118",
+  selectionBackground: "#1f3a33",
+  red: "#f87171",
+  green: "#34d399",
+  yellow: "#fbbf24",
+  blue: "#60a5fa",
+  magenta: "#c084fc",
+  cyan: "#22d3ee",
+  white: "#d5e2ef",
+  brightBlack: "#64748b",
+};
+
+const LIGHT_THEME: ITheme = {
+  background: "#ffffff",
+  foreground: "#1e293b",
+  cursor: "#059669",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#bbf7d0",
+  black: "#1e293b",
+  red: "#b91c1c",
+  green: "#047857",
+  yellow: "#a16207",
+  blue: "#1d4ed8",
+  magenta: "#7e22ce",
+  cyan: "#0e7490",
+  white: "#334155",
+  brightBlack: "#64748b",
+  brightRed: "#dc2626",
+  brightGreen: "#059669",
+  brightYellow: "#ca8a04",
+  brightBlue: "#2563eb",
+  brightMagenta: "#9333ea",
+  brightCyan: "#0891b2",
+  brightWhite: "#0f172a",
+};
+
+function themeForCurrentMode(): ITheme {
+  return document.documentElement.dataset.theme === "light" ? LIGHT_THEME : DARK_THEME;
+}
 
 export default function TerminalView({ onExecute, getPrompt }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -33,21 +78,7 @@ export default function TerminalView({ onExecute, getPrompt }: Props) {
       fontSize: 14,
       lineHeight: 1.35,
       scrollback: 3000,
-      theme: {
-        background: "#0b1118",
-        foreground: "#d5e2ef",
-        cursor: "#34d399",
-        cursorAccent: "#0b1118",
-        selectionBackground: "#1f3a33",
-        red: "#f87171",
-        green: "#34d399",
-        yellow: "#fbbf24",
-        blue: "#60a5fa",
-        magenta: "#c084fc",
-        cyan: "#22d3ee",
-        white: "#d5e2ef",
-        brightBlack: "#64748b",
-      },
+      theme: themeForCurrentMode(),
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -188,10 +219,23 @@ export default function TerminalView({ onExecute, getPrompt }: Props) {
     observer.observe(host);
     window.addEventListener("resize", doFit);
 
+    // Follow theme changes while the terminal is open.
+    const applyTheme = () => {
+      term.options.theme = themeForCurrentMode();
+    };
+    const themeObserver = new MutationObserver(applyTheme);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    window.addEventListener("bashquest-theme", applyTheme);
+
     return () => {
       disposable.dispose();
       observer.disconnect();
+      themeObserver.disconnect();
       window.removeEventListener("resize", doFit);
+      window.removeEventListener("bashquest-theme", applyTheme);
       term.dispose();
     };
   }, [onExecute, getPrompt]);

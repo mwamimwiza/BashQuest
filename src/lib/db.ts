@@ -57,6 +57,29 @@ function ensureDailyBackup(db: Database.Database, g: GlobalWithDb): void {
   }
 }
 
+/** Old databases had user_id as the primary key of class_members (one class per student). */
+function migrateClassMembers(db: Database.Database): void {
+  const cols = db.prepare("PRAGMA table_info(class_members)").all() as {
+    name: string;
+    pk: number;
+  }[];
+  if (cols.length === 0) return;
+  if (cols.some((c) => c.name === "id")) return;
+  db.exec(`
+    ALTER TABLE class_members RENAME TO class_members_old;
+    CREATE TABLE class_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      joined_at INTEGER NOT NULL,
+      UNIQUE(user_id, class_id)
+    );
+    INSERT OR IGNORE INTO class_members (user_id, class_id, joined_at)
+      SELECT user_id, class_id, joined_at FROM class_members_old;
+    DROP TABLE class_members_old;
+  `);
+}
+
 export function getDb(): Database.Database {
   const g = globalThis as GlobalWithDb;
   if (g.__bashquestDb) return g.__bashquestDb;
@@ -104,9 +127,18 @@ export function getDb(): Database.Database {
     );
 
     CREATE TABLE IF NOT EXISTS class_members (
-      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-      joined_at INTEGER NOT NULL
+      joined_at INTEGER NOT NULL,
+      UNIQUE(user_id, class_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS class_teachers (
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (class_id, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS reset_requests (
@@ -128,10 +160,76 @@ export function getDb(): Database.Database {
       read INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      instructions TEXT NOT NULL DEFAULT '',
+      due_at INTEGER NOT NULL,
+      quests TEXT NOT NULL DEFAULT '[]',
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS assignment_done (
+      assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      done_at INTEGER NOT NULL,
+      PRIMARY KEY (assignment_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS quest_notes (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      quest_id TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, quest_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      quest_id TEXT NOT NULL DEFAULT 'general',
+      text TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS custom_quests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      brief TEXT NOT NULL,
+      hint TEXT NOT NULL DEFAULT '',
+      xp INTEGER NOT NULL DEFAULT 25,
+      check_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sandboxes (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      snapshot TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER,
+      actor_email TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
   `);
+
+  migrateClassMembers(db);
 
   ensureColumn(db, "users", "role", "role TEXT NOT NULL DEFAULT 'student'");
   ensureColumn(db, "users", "password_hash", "password_hash TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "users", "active_class_id", "active_class_id INTEGER");
   ensureColumn(db, "progress", "challenges", "challenges TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "progress", "active_challenge", "active_challenge TEXT");
   ensureColumn(db, "progress", "streak", "streak INTEGER NOT NULL DEFAULT 0");

@@ -16,7 +16,7 @@ export default function LearnPage() {
     <div className="min-h-dvh bg-ink-950 text-slate-200">
       <AppNav active="learn" />
 
-      <main className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6 lg:py-8">
         <section>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-100">
             Guided lessons & cheat sheet
@@ -86,7 +86,7 @@ export default function LearnPage() {
                         >
                           {q.title}
                         </Link>
-                        <span className="shrink-0 text-slate-700">{q.xp} XP</span>
+                        <span className="shrink-0 text-slate-600">{q.xp} XP</span>
                       </li>
                     ))}
                   </ul>

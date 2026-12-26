@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CHAPTERS } from "@/engine";
 import AppNav from "@/components/AppNav";
+import ClassAssignments from "@/components/teacher/ClassAssignments";
+import ClassSharing from "@/components/teacher/ClassSharing";
+import ClassCustomQuests from "@/components/teacher/ClassCustomQuests";
+import StudentFeedback from "@/components/teacher/StudentFeedback";
 
 interface ClassItem {
   id: number;
@@ -13,6 +17,8 @@ interface ClassItem {
   studentCount: number;
   createdAt: number;
   teacherName: string;
+  role?: string;
+  isOwner?: boolean;
 }
 
 interface Student {
@@ -25,6 +31,7 @@ interface Student {
   streak: number;
   bestStreak: number;
   lastActive: number;
+  assignmentsDone: number;
 }
 
 interface ClassDetail {
@@ -34,8 +41,13 @@ interface ClassDetail {
     code: string;
     chapters: number[];
     teacherName: string;
+    teacherEmail: string;
+    teacherId: number;
+    isOwner: boolean;
     createdAt: number;
   };
+  coTeachers: { id: number; name: string; email: string }[];
+  assignmentCount: number;
   students: Student[];
 }
 
@@ -75,6 +87,7 @@ export default function TeacherPage() {
   const [editPicked, setEditPicked] = useState<Set<number>>(new Set());
   const [editBusy, setEditBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [feedbackStudent, setFeedbackStudent] = useState<{ id: number; name: string } | null>(null);
 
   const loadClasses = useCallback(async () => {
     const res = await fetch("/api/teacher/classes", { cache: "no-store" });
@@ -128,6 +141,7 @@ export default function TeacherPage() {
     setBanner(null);
     setSavedMsg(null);
     setEditOpen(false);
+    setFeedbackStudent(null);
     await loadDetail(id);
   };
 
@@ -310,13 +324,13 @@ export default function TeacherPage() {
         }
       />
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Teacher page</h1>
             <p className="mt-0.5 text-sm text-slate-500">
-              Signed in as {userName}. Create and edit classes, share class codes and follow
-              student progress.
+              Signed in as {userName}. Create classes, share class codes and follow student
+              progress.
             </p>
           </div>
           {selectedId && (
@@ -454,6 +468,7 @@ export default function TeacherPage() {
                   Code <span className="font-mono text-mint-300">{c.code}</span> ·{" "}
                   {c.studentCount} student{c.studentCount === 1 ? "" : "s"} ·{" "}
                   {c.chapters.length} ch.
+                  {c.role === "co-teacher" ? " · co-teacher" : ""}
                 </span>
               </button>
             ))}
@@ -651,6 +666,28 @@ export default function TeacherPage() {
               </div>
             )}
 
+            <ClassSharing
+              classId={detail.class.id}
+              owner={{
+                id: detail.class.teacherId,
+                name: detail.class.teacherName,
+                email: detail.class.teacherEmail,
+              }}
+              coTeachers={detail.coTeachers}
+              isOwner={detail.class.isOwner}
+              onChanged={() => {
+                void loadClasses();
+                void loadDetail(detail.class.id);
+              }}
+            />
+            <ClassAssignments
+              classId={detail.class.id}
+              onChanged={() => {
+                void loadDetail(detail.class.id);
+              }}
+            />
+            <ClassCustomQuests classId={detail.class.id} />
+
             <h3 className="mt-5 text-sm font-semibold text-slate-100">
               Leaderboard & progress ({ranked.length})
             </h3>
@@ -668,6 +705,7 @@ export default function TeacherPage() {
                       <th className="px-3 py-2">XP</th>
                       <th className="px-3 py-2">Quests</th>
                       <th className="px-3 py-2">Challenges</th>
+                      <th className="px-3 py-2">To-do</th>
                       <th className="px-3 py-2">Badges</th>
                       <th className="px-3 py-2">Streak</th>
                       <th className="px-3 py-2">Last active</th>
@@ -686,6 +724,9 @@ export default function TeacherPage() {
                         <td className="px-3 py-2 tabular-nums text-slate-300">
                           {s.challenges.length}
                         </td>
+                        <td className="px-3 py-2 tabular-nums text-slate-300">
+                          {s.assignmentsDone}/{detail.assignmentCount}
+                        </td>
                         <td className="px-3 py-2 tabular-nums text-amber-300">🏅 {s.badges}</td>
                         <td className="px-3 py-2 tabular-nums text-slate-300">
                           🔥 {s.streak} <span className="text-slate-600">/ {s.bestStreak}</span>
@@ -694,19 +735,44 @@ export default function TeacherPage() {
                           {fmtDate(s.lastActive)}
                         </td>
                         <td className="px-3 py-2">
-                          <button
-                            type="button"
-                            onClick={() => resetStudentPassword(s)}
-                            className="rounded border border-edge px-2 py-1 text-[11px] text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
-                          >
-                            New password
-                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => resetStudentPassword(s)}
+                              className="rounded border border-edge px-2 py-1 text-[11px] text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
+                            >
+                              New password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFeedbackStudent({ id: s.id, name: s.name })}
+                              className="rounded border border-edge px-2 py-1 text-[11px] text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
+                            >
+                              Notes
+                            </button>
+                            <a
+                              href={`/certificate?studentId=${s.id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded border border-edge px-2 py-1 text-[11px] text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
+                            >
+                              Sheet
+                            </a>
+                          </div>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+            )}
+            {feedbackStudent && (
+              <StudentFeedback
+                classId={detail.class.id}
+                student={feedbackStudent}
+                chapters={detail.class.chapters}
+                onClose={() => setFeedbackStudent(null)}
+              />
             )}
           </section>
         )}

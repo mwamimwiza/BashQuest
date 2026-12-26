@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { GUEST_KEY } from "@/lib/player";
 
 type Mode = "signin" | "student" | "join" | "forgot-student" | "forgot-teacher";
 
@@ -17,6 +18,68 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [hasGuest, setHasGuest] = useState(false);
+  const [mergeGuest, setMergeGuest] = useState(true);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(GUEST_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { completed?: unknown; challenges?: unknown };
+      const n =
+        (Array.isArray(saved.completed) ? saved.completed.length : 0) +
+        (Array.isArray(saved.challenges) ? saved.challenges.length : 0);
+      if (n > 0) setHasGuest(true);
+    } catch {
+      /* ignore corrupt guest data */
+    }
+  }, []);
+
+  /** One-click move of the guest progress in this browser into the signed-in account. */
+  const mergeGuestProgress = async () => {
+    if (!mergeGuest) return;
+    try {
+      const raw = localStorage.getItem(GUEST_KEY);
+      if (!raw) return;
+      const guest = JSON.parse(raw) as { completed?: unknown; challenges?: unknown };
+      const gc = Array.isArray(guest.completed)
+        ? guest.completed.filter((x): x is string => typeof x === "string")
+        : [];
+      const gh = Array.isArray(guest.challenges)
+        ? guest.challenges.filter((x): x is string => typeof x === "string")
+        : [];
+      if (gc.length === 0 && gh.length === 0) {
+        localStorage.removeItem(GUEST_KEY);
+        return;
+      }
+      const curRes = await fetch("/api/progress", { cache: "no-store" });
+      const cur = curRes.ok
+        ? ((await curRes.json()) as {
+            progress?: {
+              completed?: string[];
+              challenges?: string[];
+              activeQuest?: string | null;
+              activeChallenge?: string | null;
+            };
+          }).progress
+        : undefined;
+      const completed = Array.from(new Set([...(cur?.completed ?? []), ...gc]));
+      const challenges = Array.from(new Set([...(cur?.challenges ?? []), ...gh]));
+      const res = await fetch("/api/progress", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          completed,
+          activeQuest: cur?.activeQuest ?? gc.find((id) => !/^cq:/.test(id)) ?? null,
+          challenges,
+          activeChallenge: cur?.activeChallenge ?? gh[0] ?? null,
+        }),
+      });
+      if (res.ok) localStorage.removeItem(GUEST_KEY);
+    } catch {
+      /* keep the guest data for another try */
+    }
+  };
 
   const clear = () => {
     setError(null);
@@ -61,6 +124,7 @@ export default function LoginPage() {
           setBusy(false);
           return;
         }
+        await mergeGuestProgress();
         router.replace("/");
         router.refresh();
         return;
@@ -72,6 +136,7 @@ export default function LoginPage() {
           setBusy(false);
           return;
         }
+        await mergeGuestProgress();
         router.replace("/");
         router.refresh();
         return;
@@ -322,6 +387,21 @@ export default function LoginPage() {
               </label>
             )}
 
+            {(mode === "student" || mode === "join") && hasGuest && (
+              <label className="flex items-start gap-2 rounded-md border border-mint-400/20 bg-mint-400/5 px-3 py-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={mergeGuest}
+                  onChange={(e) => setMergeGuest(e.target.checked)}
+                  className="mt-0.5 accent-emerald-400"
+                />
+                <span>
+                  Bring my guest progress from this browser into this account. One click, no
+                  typing. Old quests, challenges and XP move with you.
+                </span>
+              </label>
+            )}
+
             {error && (
               <p
                 role="alert"
@@ -387,7 +467,9 @@ export default function LoginPage() {
                 A student joins with the class code and a name. Set a password later in Settings.
               </p>
             )}
-            {mode === "signin" && <p>Teacher accounts are created by an admin.</p>}
+            {mode === "signin" && (
+              <p>Teacher accounts are created by an admin.</p>
+            )}
           </div>
         </div>
 

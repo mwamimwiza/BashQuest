@@ -30,12 +30,33 @@ const EMPTY: Progress = {
   lastActive: 0,
 };
 
-/** Keep only real quest ids, remove duplicates. */
-export function sanitizeCompleted(input: unknown): string[] {
+/** Custom teacher quests of the classes a student belongs to: numeric id -> XP. */
+export function customQuestXp(userId: number): Map<number, number> {
+  try {
+    const rows = getDb()
+      .prepare(
+        `SELECT q.id, q.xp FROM custom_quests q
+         WHERE q.class_id IN (SELECT class_id FROM class_members WHERE user_id = ?)`,
+      )
+      .all(userId) as { id: number; xp: number }[];
+    return new Map(rows.map((r) => [r.id, r.xp]));
+  } catch {
+    return new Map();
+  }
+}
+
+function isCustomId(id: string, custom: Map<number, number>): boolean {
+  const m = /^cq:(\d+)$/.exec(id);
+  return !!m && custom.has(Number(m[1]));
+}
+
+/** Keep only real quest ids (built-in quests and allowed custom quests), remove duplicates. */
+export function sanitizeCompleted(input: unknown, custom: Map<number, number> = new Map()): string[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
   for (const id of input) {
-    if (typeof id === "string" && VALID_QUESTS.has(id)) seen.add(id);
+    if (typeof id !== "string") continue;
+    if (VALID_QUESTS.has(id) || isCustomId(id, custom)) seen.add(id);
   }
   return [...seen];
 }
@@ -49,27 +70,37 @@ export function sanitizeChallenges(input: unknown): string[] {
   return [...seen];
 }
 
-export function xpForCompleted(completed: string[]): number {
-  return completed.reduce((sum, id) => sum + (XP_BY_QUEST.get(id) ?? 0), 0);
+export function xpForCompleted(
+  completed: string[],
+  custom: Map<number, number> = new Map(),
+): number {
+  return completed.reduce((sum, id) => {
+    if (XP_BY_QUEST.has(id)) return sum + (XP_BY_QUEST.get(id) ?? 0);
+    const m = /^cq:(\d+)$/.exec(id);
+    return m ? sum + (custom.get(Number(m[1])) ?? 0) : sum;
+  }, 0);
 }
 
 export function challengeXpFor(challenges: string[]): number {
   return challenges.reduce((sum, id) => sum + (XP_BY_CHALLENGE.get(id) ?? 0), 0);
 }
 
-function rowToProgress(row: {
-  completed: string;
-  active_quest: string | null;
-  challenges: string;
-  active_challenge: string | null;
-  streak: number;
-  best_streak: number;
-  last_active: number;
-}): Progress {
+function rowToProgress(
+  row: {
+    completed: string;
+    active_quest: string | null;
+    challenges: string;
+    active_challenge: string | null;
+    streak: number;
+    best_streak: number;
+    last_active: number;
+  },
+  custom: Map<number, number>,
+): Progress {
   let completed: string[] = [];
   let challenges: string[] = [];
   try {
-    completed = sanitizeCompleted(JSON.parse(row.completed));
+    completed = sanitizeCompleted(JSON.parse(row.completed), custom);
   } catch {
     completed = [];
   }
@@ -79,7 +110,9 @@ function rowToProgress(row: {
     challenges = [];
   }
   const activeQuest =
-    row.active_quest && VALID_QUESTS.has(row.active_quest) ? row.active_quest : null;
+    row.active_quest && (VALID_QUESTS.has(row.active_quest) || isCustomId(row.active_quest, custom))
+      ? row.active_quest
+      : null;
   const activeChallenge =
     row.active_challenge && VALID_CHALLENGES.has(row.active_challenge)
       ? row.active_challenge
@@ -89,7 +122,7 @@ function rowToProgress(row: {
     activeQuest,
     challenges,
     activeChallenge,
-    xp: xpForCompleted(completed),
+    xp: xpForCompleted(completed, custom),
     challengeXp: challengeXpFor(challenges),
     streak: row.streak ?? 0,
     bestStreak: row.best_streak ?? 0,
@@ -114,7 +147,7 @@ export function getProgress(userId: number): Progress {
         last_active: number;
       }
     | undefined;
-  return row ? rowToProgress(row) : { ...EMPTY };
+  return row ? rowToProgress(row, customQuestXp(userId)) : { ...EMPTY };
 }
 
 export interface SaveInput {
@@ -126,11 +159,13 @@ export interface SaveInput {
 
 export function saveProgress(userId: number, input: SaveInput): Progress {
   const db = getDb();
+  const custom = customQuestXp(userId);
   const prev = getProgress(userId);
-  const completed = sanitizeCompleted(input.completed);
+  const completed = sanitizeCompleted(input.completed, custom);
   const challenges = sanitizeChallenges(input.challenges);
   const activeQuest =
-    typeof input.activeQuest === "string" && VALID_QUESTS.has(input.activeQuest)
+    typeof input.activeQuest === "string" &&
+    (VALID_QUESTS.has(input.activeQuest) || isCustomId(input.activeQuest, custom))
       ? input.activeQuest
       : null;
   const activeChallenge =
@@ -187,7 +222,7 @@ export function saveProgress(userId: number, input: SaveInput): Progress {
     activeQuest,
     challenges,
     activeChallenge,
-    xp: xpForCompleted(completed),
+    xp: xpForCompleted(completed, custom),
     challengeXp: challengeXpFor(challenges),
     streak,
     bestStreak,

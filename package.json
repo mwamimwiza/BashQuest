@@ -6,7 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:build": "tsc -p tsconfig.test.json",
+    "test:engine": "npm run test:build && node --test .test-dist/tests/engine.test.js .test-dist/tests/checks.test.js",
+    "test:api": "npm run test:build && node --test .test-dist/tests/api.test.js",
+    "test": "npm run test:build && node --test .test-dist/tests/engine.test.js .test-dist/tests/checks.test.js .test-dist/tests/api.test.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

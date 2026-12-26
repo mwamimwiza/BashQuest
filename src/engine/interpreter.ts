@@ -1,4 +1,5 @@
 import { COMMANDS } from "./commands";
+import { shellQuote, splitXargsWords } from "./cmds-more";
 import { createFixture } from "./fixtures";
 import { executeScript } from "./script";
 import { expandVars, parseLine } from "./parser";
@@ -31,6 +32,15 @@ export function createShell(): ShellState {
     docker: { images: [], containers: [] },
     editor: null,
     aliases: {},
+    jobs: [],
+    services: {
+      ssh: { active: true, enabled: true },
+      cron: { active: true, enabled: true },
+      nginx: { active: true, enabled: true },
+      docker: { active: false, enabled: true },
+      ufw: { active: true, enabled: true },
+    },
+    crontab: "",
     env: {
       HOME,
       USER,
@@ -123,9 +133,45 @@ function runEditorLine(shell: ShellState, line: string): ExecResult {
 }
 
 /**
+ * Detect a trailing `&` outside quotes. Returns the command without `&` and a
+ * flag that tells the caller to run it as a background job.
+ */
+export function splitBackground(text: string): { line: string; background: boolean } {
+  const trimmed = text.trimEnd();
+  if (!trimmed.endsWith("&") || trimmed.endsWith("&&")) {
+    return { line: text, background: false };
+  }
+  let quote: "'" | '"' | null = null;
+  let lastAmp = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < trimmed.length) i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < trimmed.length) {
+      i++;
+      continue;
+    }
+    if (ch === "&") lastAmp = i;
+  }
+  if (lastAmp === trimmed.length - 1) {
+    // A redirection like `2>&1` also ends in a digit, not `&`, so this is safe.
+    return { line: trimmed.slice(0, lastAmp).trimEnd(), background: true };
+  }
+  return { line: text, background: false };
+}
+
+/**
  * Run one command line through the interpreter.
  * Supports pipes, output redirection (> and >>), input redirection (<),
- * stderr redirection (2> and 2>>), sudo, aliases, variables and scripts.
+ * stderr redirection (2> and 2>>), background jobs (&), sudo, aliases,
+ * variables, xargs and scripts.
  */
 export function executeLine(shell: ShellState, rawLine: string): ExecResult {
   const line = rawLine.trim();
@@ -145,7 +191,9 @@ export function executeLine(shell: ShellState, rawLine: string): ExecResult {
     return runEditorLine(shell, line);
   }
 
-  const source = expandAlias(shell, line);
+  const expanded = expandAlias(shell, line);
+  const bg = splitBackground(expanded);
+  const source = bg.line;
 
   // Variable assignment: name=value
   const assign = source.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
@@ -168,6 +216,30 @@ export function executeLine(shell: ShellState, rawLine: string): ExecResult {
       commands: [],
     });
     result.commands = [];
+    return result;
+  }
+
+  // Background job: run it, store it on the job list and print `[id] pid`.
+  if (bg.background && source.trim()) {
+    const jobId = shell.jobs.reduce((max, j) => Math.max(max, j.id), 0) + 1;
+    const pid = 5000 + jobId;
+    const firstCmd = source.trim().split(/\s+/)[0] ?? "";
+    const inner = executeLine(shell, source);
+    // `sleep` stands for a long-running task in the simulation: keep it Running.
+    const staysRunning = inner.exitCode === 0 && firstCmd === "sleep";
+    shell.jobs.push({
+      id: jobId,
+      cmd: source.trim(),
+      pid,
+      status: staysRunning ? "Running" : "Done",
+      exitCode: staysRunning ? null : inner.exitCode,
+    });
+    const lastRecord = shell.records[shell.records.length - 1];
+    if (lastRecord) lastRecord.line = line;
+    shell.env.PWD = shell.vfs.cwd;
+    shell.env["?"] = String(inner.exitCode);
+    result.stdout = `[${jobId}] ${pid}\n`;
+    result.cwd = shell.vfs.cwd;
     return result;
   }
 
@@ -241,6 +313,53 @@ export function executeLine(shell: ShellState, rawLine: string): ExecResult {
           const content = shell.vfs.readFile(abs, scriptLabel);
           result.exitCode = executeScript(shell, content, args.slice(1), { out, err });
         }
+      }
+    } else if (cmd === "xargs") {
+      // xargs: read words from stdin and run a command with them appended.
+      let batchSize = 0;
+      let replaceToken: string | null = null;
+      let noRunIfEmpty = false;
+      const cmdTokens: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === "-n" && i + 1 < args.length) {
+          batchSize = Math.max(1, parseInt(args[++i], 10) || 1);
+        } else if (a === "-I" && i + 1 < args.length) {
+          replaceToken = args[++i];
+        } else if (a === "-r" || a === "--no-run-if-empty") {
+          noRunIfEmpty = true;
+        } else if (a === "-t" || a === "-0" || a === "-d") {
+          if (a === "-d" && i + 1 < args.length) i++;
+        } else if (a.startsWith("-") && cmdTokens.length === 0) {
+          // Ignore other tuning flags.
+        } else {
+          cmdTokens.push(a);
+        }
+      }
+      const words = splitXargsWords(stdin);
+      const command = cmdTokens.length > 0 ? cmdTokens : ["echo"];
+      const batches: string[][] = [];
+      if (replaceToken) {
+        for (const word of words) batches.push([word]);
+      } else if (words.length > 0) {
+        const size = batchSize > 0 ? batchSize : words.length;
+        for (let i = 0; i < words.length; i += size) batches.push(words.slice(i, i + size));
+      } else if (!noRunIfEmpty) {
+        batches.push([]);
+      }
+      for (const batch of batches) {
+        let wordsForLine: string[];
+        if (replaceToken) {
+          const word = batch[0] ?? "";
+          wordsForLine = command.map((t) => t.split(replaceToken!).join(word));
+        } else {
+          wordsForLine = [...command, ...batch];
+        }
+        const inner = executeLine(shell, wordsForLine.map(shellQuote).join(" "));
+        outBuf += inner.stdout;
+        errBuf += inner.stderr;
+        result.exitCode = inner.exitCode;
+        result.commands.push(...inner.commands);
       }
     } else if (!COMMANDS[cmd] && cmd.includes("/")) {
       const abs = shell.vfs.normalize(cmd);

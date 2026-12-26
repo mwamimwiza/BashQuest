@@ -23,7 +23,7 @@ export function sanitizeCompleted(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
   const seen = new Set<string>();
   for (const id of ids) {
-    if (typeof id === "string" && getQuest(id)) seen.add(id);
+    if (typeof id === "string" && (getQuest(id) || /^cq:\d+$/.test(id))) seen.add(id);
   }
   return [...seen];
 }
@@ -90,6 +90,7 @@ export interface LoadedProgress {
   challenges: string[];
   activeChallenge: string | null;
   classroom: ClassroomInfo | null;
+  classrooms: ClassroomInfo[];
   streak: number;
   bestStreak: number;
 }
@@ -98,6 +99,7 @@ interface MeResponse {
   user: PlayerUser | null;
   progress: (Partial<SavedProgress> & { streak?: number; bestStreak?: number }) | null;
   classroom?: ClassroomInfo | null;
+  classrooms?: ClassroomInfo[] | null;
 }
 
 /** Load progress from the account when signed in, else from localStorage. */
@@ -123,6 +125,7 @@ export async function loadProgress(): Promise<LoadedProgress> {
         challenges,
         activeChallenge,
         classroom: data.classroom ?? null,
+        classrooms: data.classrooms ?? [],
         streak: data.progress?.streak ?? 0,
         bestStreak: data.progress?.bestStreak ?? 0,
       };
@@ -138,6 +141,7 @@ export async function loadProgress(): Promise<LoadedProgress> {
     challenges: guest.challenges,
     activeChallenge: guest.activeChallenge ?? null,
     classroom: null,
+    classrooms: [],
     streak: 0,
     bestStreak: 0,
   };

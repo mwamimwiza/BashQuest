@@ -15,13 +15,16 @@ import {
   getChapter,
   getQuest,
   type Chapter,
+  type Check,
   type ShellState,
 } from "@/engine";
 import { GUEST_KEY } from "@/lib/player";
+import { restoreSandbox, snapshotSandbox } from "@/lib/sandbox";
 import TerminalView, { type TerminalResult } from "./TerminalView";
 import TopBar from "./TopBar";
 import Sidebar from "./Sidebar";
 import QuestCard from "./QuestCard";
+import QuestNotes from "./QuestNotes";
 
 interface User {
   id: number;
@@ -45,11 +48,20 @@ interface SavedProgress {
   activeChallenge: string | null;
 }
 
-function validQuestIds(ids: unknown): string[] {
+interface CustomQuest {
+  id: string;
+  title: string;
+  brief: string;
+  hint: string;
+  xp: number;
+  check: Check;
+}
+
+function validQuestIds(ids: unknown, customIds: Set<string> = new Set()): string[] {
   if (!Array.isArray(ids)) return [];
   const seen = new Set<string>();
   for (const id of ids) {
-    if (typeof id === "string" && getQuest(id)) seen.add(id);
+    if (typeof id === "string" && (getQuest(id) || customIds.has(id))) seen.add(id);
   }
   return [...seen];
 }
@@ -84,6 +96,8 @@ export default function Workspace() {
   const [terminalKey, setTerminalKey] = useState(0);
   const [user, setUser] = useState<User | null>(null);
   const [classroom, setClassroom] = useState<Classroom | null>(null);
+  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [customQuests, setCustomQuests] = useState<CustomQuest[]>([]);
   const [completed, setCompleted] = useState<string[]>([]);
   const [completedChallenges, setCompletedChallenges] = useState<string[]>([]);
   const [activeQuestId, setActiveQuestId] = useState<string>(ALL_QUESTS[0].id);
@@ -98,6 +112,8 @@ export default function Workspace() {
   const challengesRef = useRef<string[]>([]);
   const activeQuestRef = useRef<string>(ALL_QUESTS[0].id);
   const activeChallengeRef = useRef<string | null>(null);
+  const customQuestsRef = useRef<CustomQuest[]>([]);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const persist = useCallback(
     (
@@ -141,6 +157,20 @@ export default function Workspace() {
     [],
   );
 
+  /** Save the filesystem of a signed-in user a short moment after each command. */
+  const saveSandboxSoon = useCallback(() => {
+    if (!userRef.current) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      if (!shellRef.current) return;
+      fetch("/api/sandbox", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: snapshotSandbox(shellRef.current) }),
+      }).catch(() => {});
+    }, 700);
+  }, []);
+
   // Load saved progress (account) or local guest progress on first mount.
   useEffect(() => {
     let cancelled = false;
@@ -156,12 +186,16 @@ export default function Workspace() {
           user: User | null;
           progress: (Partial<SavedProgress> & { streak?: number }) | null;
           classroom: Classroom | null;
+          classrooms?: Classroom[] | null;
+          customQuests?: CustomQuest[] | null;
         };
         if (cancelled) return;
         if (data.user) {
           const vis = visibleFrom(data.classroom ?? null);
           const visQuests = vis.flatMap((c) => c.quests);
-          const comp = validQuestIds(data.progress?.completed);
+          const customs = data.customQuests ?? [];
+          const customIds = new Set(customs.map((c) => c.id));
+          const comp = validQuestIds(data.progress?.completed, customIds);
           const chals = validChallengeIds(data.progress?.challenges);
           const reqChallenge =
             requested && getChallenge(requested) ? requested : null;
@@ -172,7 +206,8 @@ export default function Workspace() {
           const activeQuest =
             reqQuest ??
             (data.progress?.activeQuest &&
-            visQuests.some((q) => q.id === data.progress?.activeQuest)
+            (visQuests.some((q) => q.id === data.progress?.activeQuest) ||
+              customIds.has(data.progress.activeQuest))
               ? data.progress.activeQuest
               : firstIncomplete(visQuests, comp));
           const activeChallenge =
@@ -186,13 +221,27 @@ export default function Workspace() {
           challengesRef.current = chals;
           activeQuestRef.current = activeQuest;
           activeChallengeRef.current = activeChallenge;
+          customQuestsRef.current = customs;
           setUser(data.user);
           setClassroom(data.classroom ?? null);
+          setClassrooms(data.classrooms ?? []);
+          setCustomQuests(customs);
           setCompleted(comp);
           setCompletedChallenges(chals);
           setActiveQuestId(activeQuest);
           setActiveChallengeId(activeChallenge);
           setStreak(data.progress?.streak ?? 0);
+          try {
+            const sb = await fetch("/api/sandbox", { cache: "no-store" });
+            if (sb.ok) {
+              const sdata = (await sb.json()) as { snapshot?: string | null };
+              if (sdata.snapshot && !cancelled && shellRef.current) {
+                restoreSandbox(shellRef.current, sdata.snapshot);
+              }
+            }
+          } catch {
+            /* start with the fresh sandbox */
+          }
           if (requested) persist(comp, activeQuest, chals, activeChallenge);
           return;
         }
@@ -276,6 +325,25 @@ export default function Workspace() {
             persist(completedRef.current, activeQuestRef.current, next, activeChallenge);
             notice = `Challenge complete: ${challenge.title} (+${challenge.xp} XP)`;
           }
+          saveSandboxSoon();
+          return { ...res, notice };
+        }
+
+        const custom = customQuestsRef.current.find((q) => q.id === activeQuestRef.current);
+        if (custom) {
+          if (!completedRef.current.includes(custom.id) && evaluateCheck(custom.check, ctx)) {
+            const next = [...completedRef.current, custom.id];
+            completedRef.current = next;
+            setCompleted(next);
+            const visQuests = visibleFrom(classroomRef.current).flatMap((c) => c.quests);
+            const nextId = firstIncomplete(visQuests, next);
+            activeQuestRef.current = nextId;
+            setActiveQuestId(nextId);
+            setHintOpen(false);
+            persist(next, nextId, challengesRef.current, null);
+            notice = `Class quest complete: ${custom.title} (+${custom.xp} XP)`;
+          }
+          saveSandboxSoon();
           return { ...res, notice };
         }
 
@@ -297,10 +365,11 @@ export default function Workspace() {
           persist(next, nextId, challengesRef.current, null);
           notice = `Quest complete: ${quest.title} (+${quest.xp} XP)`;
         }
+        saveSandboxSoon();
       }
       return { ...res, notice };
     },
-    [persist],
+    [persist, saveSandboxSoon],
   );
 
   const getPrompt = useCallback(() => formatPrompt(shellRef.current!), []);
@@ -314,6 +383,16 @@ export default function Workspace() {
         setHintOpen(false);
         setSidebarOpen(false);
         persist(completedRef.current, activeQuestRef.current, challengesRef.current, id);
+        return;
+      }
+      if (customQuestsRef.current.some((q) => q.id === id)) {
+        activeQuestRef.current = id;
+        activeChallengeRef.current = null;
+        setActiveQuestId(id);
+        setActiveChallengeId(null);
+        setHintOpen(false);
+        setSidebarOpen(false);
+        persist(completedRef.current, id, challengesRef.current, null);
         return;
       }
       if (!getQuest(id)) return;
@@ -343,6 +422,14 @@ export default function Workspace() {
   const resetSandbox = useCallback(() => {
     shellRef.current = createShell();
     setTerminalKey((k) => k + 1);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (userRef.current) {
+      fetch("/api/sandbox", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: snapshotSandbox(shellRef.current) }),
+      }).catch(() => {});
+    }
   }, []);
 
   const logout = useCallback(async () => {
@@ -361,11 +448,15 @@ export default function Workspace() {
   );
   const completedSet = useMemo(() => new Set(completed), [completed]);
   const challengesSet = useMemo(() => new Set(completedChallenges), [completedChallenges]);
+  const customXpById = useMemo(
+    () => new Map(customQuests.map((c) => [c.id, c.xp])),
+    [customQuests],
+  );
   const xp = useMemo(
     () =>
-      completed.reduce((sum, id) => sum + (getQuest(id)?.xp ?? 0), 0) +
+      completed.reduce((sum, id) => sum + (getQuest(id)?.xp ?? customXpById.get(id) ?? 0), 0) +
       completedChallenges.reduce((sum, id) => sum + (getChallenge(id)?.xp ?? 0), 0),
-    [completed, completedChallenges],
+    [completed, completedChallenges, customXpById],
   );
   const badges = useMemo(
     () => visibleChapters.filter((c) => c.quests.every((q) => completedSet.has(q.id))),
@@ -373,16 +464,20 @@ export default function Workspace() {
   );
   const totalXp =
     visibleQuests.reduce((sum, q) => sum + q.xp, 0) +
-    CHALLENGES.reduce((sum, c) => sum + c.xp, 0);
+    CHALLENGES.reduce((sum, c) => sum + c.xp, 0) +
+    customQuests.reduce((sum, c) => sum + c.xp, 0);
   const baseTotalXp = Math.max(TOTAL_XP, totalXp);
 
   const activeId = activeChallengeId ?? activeQuestId;
   const activeChallenge = activeChallengeId ? getChallenge(activeChallengeId) : undefined;
+  const customQuest = !activeChallenge
+    ? customQuests.find((q) => q.id === activeQuestId)
+    : undefined;
   const quest = getQuest(activeQuestId) ?? visibleQuests[0] ?? ALL_QUESTS[0];
   const chapter = getChapter(quest.chapter)!;
   const isDone = activeChallenge
     ? challengesSet.has(activeChallenge.id)
-    : completedSet.has(quest.id);
+    : completedSet.has(customQuest ? customQuest.id : quest.id);
   const hasNextQuest =
     visibleQuests.some((q) => !completedSet.has(q.id)) || completed.length < ALL_QUESTS.length;
 
@@ -417,9 +512,10 @@ export default function Workspace() {
           activeId={activeId}
           onSelect={selectQuest}
           open={sidebarOpen}
+          customQuests={customQuests}
         />
 
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main id="main-content" className="flex min-w-0 flex-1 flex-col">
           {activeChallenge ? (
             <QuestCard
               eyebrow={`Open challenge · ${activeChallenge.topic}`}
@@ -429,6 +525,21 @@ export default function Workspace() {
               xp={activeChallenge.xp}
               completed={isDone}
               hasNext={false}
+              extra={user ? <QuestNotes questId={activeChallenge.id} /> : undefined}
+            />
+          ) : customQuest ? (
+            <QuestCard
+              eyebrow="Class quest · Your teacher"
+              icon="🧩"
+              title={customQuest.title}
+              brief={customQuest.brief}
+              xp={customQuest.xp}
+              completed={isDone}
+              hint={customQuest.hint || undefined}
+              hintOpen={hintOpen}
+              onToggleHint={() => setHintOpen((h) => !h)}
+              hasNext={false}
+              extra={user ? <QuestNotes questId={customQuest.id} /> : undefined}
             />
           ) : (
             <QuestCard
@@ -443,15 +554,45 @@ export default function Workspace() {
               onToggleHint={() => setHintOpen((h) => !h)}
               onNext={nextQuest}
               hasNext={hasNextQuest}
+              extra={user ? <QuestNotes questId={quest.id} /> : undefined}
             />
           )}
 
           {classroom && (
             <div className="border-b border-edge bg-mint-400/5 px-4 py-1.5 text-[11px] text-mint-200/90 sm:px-5">
-              Class: <span className="font-medium">{classroom.name}</span> · code{" "}
-              <span className="font-mono">{classroom.code}</span> · Teacher:{" "}
-              {classroom.teacherName} · This class covers {classroom.chapters.length} chapter
-              {classroom.chapters.length === 1 ? "" : "s"}. Open challenges are always available.
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Class: <span className="font-medium">{classroom.name}</span> · code{" "}
+                  <span className="font-mono">{classroom.code}</span> · Teacher:{" "}
+                  {classroom.teacherName} · This class covers {classroom.chapters.length} chapter
+                  {classroom.chapters.length === 1 ? "" : "s"}. Open challenges are always
+                  available.
+                </span>
+                {classrooms.length > 1 && (
+                  <label className="flex items-center gap-1.5 text-slate-400">
+                    <span>Switch class</span>
+                    <select
+                      value={classroom.id}
+                      aria-label="Switch active class"
+                      onChange={async (e) => {
+                        await fetch("/api/student/class", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ classId: Number(e.target.value) }),
+                        });
+                        window.location.reload();
+                      }}
+                      className="rounded border border-edge bg-ink-950 px-1.5 py-0.5 text-[11px] text-slate-200"
+                    >
+                      {classrooms.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
             </div>
           )}
 

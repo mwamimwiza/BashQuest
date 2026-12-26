@@ -146,7 +146,7 @@ export default function SettingsPage() {
         }
       />
 
-      <main className="mx-auto max-w-xl space-y-5 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-xl space-y-5 px-4 py-6 sm:px-6 lg:py-8">
         <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Account settings</h1>
 
         {!user ? (

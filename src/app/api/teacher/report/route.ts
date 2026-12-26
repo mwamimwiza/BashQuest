@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CHAPTERS } from "@/engine";
-import { getCurrentUser } from "@/lib/auth";
+import { canManageClass, getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getProgress } from "@/lib/progress";
 
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     | { id: number; name: string; code: string; chapters: string; teacher_id: number }
     | undefined;
   if (!cls) return NextResponse.json({ error: "Class not found." }, { status: 404 });
-  if (user.role === "teacher" && cls.teacher_id !== user.id) {
+  if (!canManageClass(user, cls)) {
     return NextResponse.json({ error: "Not your class." }, { status: 403 });
   }
 

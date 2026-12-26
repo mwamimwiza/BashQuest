@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 /** Render text with `backtick` segments as inline code. */
 export function RichText({ text }: { text: string }) {
   const parts = text.split("`");
@@ -34,6 +36,7 @@ interface Props {
   onNext?: () => void;
   hasNext?: boolean;
   nextLabel?: string;
+  extra?: ReactNode;
 }
 
 export default function QuestCard({
@@ -49,6 +52,7 @@ export default function QuestCard({
   onNext,
   hasNext,
   nextLabel = "Next quest →",
+  extra,
 }: Props) {
   return (
     <section className="border-b border-edge bg-ink-900/80 px-4 py-3 sm:px-5">
@@ -103,6 +107,8 @@ export default function QuestCard({
           )}
         </div>
       )}
+
+      {extra}
     </section>
   );
 }

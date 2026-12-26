@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createBackupNow, listBackups, restoreBackup } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
   if (body.action === "create") {
     const file = createBackupNow();
     if (!file) return NextResponse.json({ error: "Backup failed." }, { status: 500 });
+    logAudit("backup.create", file, user, req);
     return NextResponse.json({ ok: true, file, backups: listBackups() });
   }
   if (body.action === "restore") {
@@ -33,6 +35,7 @@ export async function POST(req: NextRequest) {
     }
     const ok = restoreBackup(body.file);
     if (!ok) return NextResponse.json({ error: "Restore failed." }, { status: 500 });
+    logAudit("backup.restore", body.file, user, req);
     return NextResponse.json({
       ok: true,
       message: "Backup restored. Sign in again if your session ended.",

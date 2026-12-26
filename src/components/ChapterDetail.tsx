@@ -109,7 +109,7 @@ export default function ChapterDetail({ chapterId }: { chapterId: number }) {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <Link href="/dashboard" className="transition-colors hover:text-mint-300">
             ← All chapters

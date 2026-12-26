@@ -1,0 +1,51 @@
+# Production setup using the prebuilt image from GitHub Container Registry.
+#
+#   docker compose -f docker-compose.prod.yml up -d
+#   open http://localhost:3000
+#
+# Accounts, classes and progress are stored in the named volume "bashquest-data".
+# Stop with: docker compose -f docker-compose.prod.yml down
+# (add -v only if you want to delete the data).
+
+services:
+  bashquest:
+    image: ghcr.io/mwamimwiza/bashquest:latest
+    container_name: bashquest
+    # Bind to localhost only when a reverse proxy on the same host handles HTTPS.
+    # Change to "3000:3000" to expose the app directly.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      BASHQUEST_DATA_DIR: /app/data
+      # Used only on the first start, when no admin account exists yet.
+      # BASHQUEST_ADMIN_EMAIL: you@example.com
+      # BASHQUEST_ADMIN_PASSWORD: change-this-to-a-strong-password
+    volumes:
+      - bashquest-data:/app/data
+    restart: unless-stopped
+    # The image already has a HEALTHCHECK. It is repeated here for visibility.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Example: share a Docker network with a reverse proxy container (Caddy, nginx).
+    # networks:
+    #   - proxy
+    #
+    # Then the proxy reaches the app at http://bashquest:3000 and this service
+    # does not need a published port. Remove the "ports" block above in that case.
+
+volumes:
+  bashquest-data:
+
+# networks:
+#   proxy:
+#     external: true

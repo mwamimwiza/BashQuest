@@ -39,6 +39,15 @@ interface Backup {
   time: number;
 }
 
+interface AuditEntry {
+  id: number;
+  actorEmail: string;
+  action: string;
+  detail: string;
+  ip: string;
+  createdAt: number;
+}
+
 function fmtDate(ms: number | null): string {
   if (!ms) return "—";
   return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
@@ -57,6 +66,7 @@ export default function AdminPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [requests, setRequests] = useState<ResetRequest[]>([]);
   const [backups, setBackups] = useState<Backup[]>([]);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [tName, setTName] = useState("");
   const [tEmail, setTEmail] = useState("");
   const [tPassword, setTPassword] = useState("");
@@ -89,6 +99,17 @@ export default function AdminPage() {
     setBackups(data.backups ?? []);
   }, []);
 
+  const loadAudit = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/audit", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { entries?: AuditEntry[] };
+      setAudit(data.entries ?? []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -102,7 +123,13 @@ export default function AdminPage() {
         }
         setRole(data.user.role);
         setUserName(data.user.name);
-        await Promise.all([loadTeachers(), loadRequests(), loadNotifications(), loadBackups()]);
+        await Promise.all([
+          loadTeachers(),
+          loadRequests(),
+          loadNotifications(),
+          loadBackups(),
+          loadAudit(),
+        ]);
       } catch {
         if (!cancelled) router.replace("/login");
       }
@@ -110,7 +137,7 @@ export default function AdminPage() {
     return () => {
       cancelled = true;
     };
-  }, [router, loadTeachers, loadRequests, loadNotifications, loadBackups]);
+  }, [router, loadTeachers, loadRequests, loadNotifications, loadBackups, loadAudit]);
 
   const createTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -271,7 +298,7 @@ export default function AdminPage() {
         }
       />
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Admin page</h1>
           <p className="mt-0.5 text-sm text-slate-500">
@@ -562,6 +589,58 @@ export default function AdminPage() {
                             Restore
                           </button>
                         </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Audit log */}
+        <section className="rounded-xl border border-edge bg-ink-900 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-100">Audit log</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Recent sign-ins, class changes, resets and admin actions (latest 100).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadAudit()}
+              className="rounded-md border border-edge px-3 py-1.5 text-xs text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
+            >
+              Refresh
+            </button>
+          </div>
+          {audit.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">No audit entries yet.</p>
+          ) : (
+            <div className="thin-scroll mt-3 max-h-72 overflow-y-auto rounded-lg border border-edge">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 border-b border-edge bg-ink-850 text-[11px] uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Time</th>
+                    <th className="px-3 py-2">Action</th>
+                    <th className="px-3 py-2">Who</th>
+                    <th className="px-3 py-2">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-edge/60">
+                  {audit.map((e) => (
+                    <tr key={e.id} className="hover:bg-ink-850/60">
+                      <td className="whitespace-nowrap px-3 py-1.5 text-slate-500">
+                        {fmtDate(e.createdAt)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-1.5 font-mono text-[11px] text-mint-300">
+                        {e.action}
+                      </td>
+                      <td className="px-3 py-1.5 text-slate-400">{e.actorEmail || "—"}</td>
+                      <td className="px-3 py-1.5 text-slate-400">
+                        {e.detail}
+                        {e.ip ? <span className="text-slate-600"> · {e.ip}</span> : null}
                       </td>
                     </tr>
                   ))}

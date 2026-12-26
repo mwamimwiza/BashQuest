@@ -19,6 +19,9 @@ import {
   type PlayerUser,
 } from "@/lib/player";
 import { decodeSaveCode, encodeSaveCode } from "@/lib/savecode";
+import StudentToDo from "./StudentToDo";
+import StudentFeedbackList from "./StudentFeedbackList";
+import { ClassSwitcher, JoinAnotherClass } from "./ClassSwitcher";
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
@@ -27,6 +30,7 @@ export default function Dashboard() {
   const [challenges, setChallenges] = useState<string[]>([]);
   const [activeQuest, setActiveQuest] = useState<string | null>(null);
   const [classroom, setClassroom] = useState<LoadedProgress["classroom"]>(null);
+  const [classrooms, setClassrooms] = useState<LoadedProgress["classrooms"]>([]);
   const [streak, setStreak] = useState(0);
   const [bestStreak, setBestStreak] = useState(0);
 
@@ -45,6 +49,7 @@ export default function Dashboard() {
       setChallenges(loaded.challenges);
       setActiveQuest(loaded.activeQuest);
       setClassroom(loaded.classroom);
+      setClassrooms(loaded.classrooms);
       setStreak(loaded.streak);
       setBestStreak(loaded.bestStreak);
       setLoading(false);
@@ -182,7 +187,7 @@ export default function Dashboard() {
     <div className="min-h-dvh bg-ink-950 text-slate-200">
       <AppNav role={user?.role ?? null} active="dashboard" right={right} />
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
+      <main id="main-content" className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
         {/* Player card */}
         <section className="rounded-2xl border border-edge bg-ink-900 p-5 shadow-xl sm:p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
@@ -238,12 +243,22 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <Link
-              href={`/?quest=${encodeURIComponent(nextQuestId)}`}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-mint-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-mint-300"
-            >
-              Continue quest →
-            </Link>
+            <div className="flex shrink-0 flex-col gap-2 sm:items-end">
+              <Link
+                href={`/?quest=${encodeURIComponent(nextQuestId)}`}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-mint-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-mint-300"
+              >
+                Continue quest →
+              </Link>
+              {user?.role === "student" && (
+                <Link
+                  href="/certificate"
+                  className="inline-flex shrink-0 items-center justify-center rounded-lg border border-edge px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300"
+                >
+                  🖨 Certificate / progress sheet
+                </Link>
+              )}
+            </div>
           </div>
 
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -318,7 +333,19 @@ export default function Dashboard() {
               Practiced as a guest before? Use <span className="text-slate-300">Import Save</span>{" "}
               below to bring your old progress into this account.
             </p>
+            {classroom && (
+              <ClassSwitcher classrooms={classrooms} activeId={classroom.id} />
+            )}
+            <JoinAnotherClass />
           </section>
+        )}
+
+        {/* Student to-do list and teacher feedback */}
+        {user?.role === "student" && (
+          <>
+            <StudentToDo />
+            <StudentFeedbackList />
+          </>
         )}
 
         {/* Teacher / admin shortcuts */}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
@@ -24,26 +25,40 @@ export async function GET() {
   const db = getDb();
   const rows = db
     .prepare(
-      `SELECT c.id, c.name, c.code, c.chapters, c.created_at AS createdAt,
-              t.name AS teacherName,
-              (SELECT COUNT(*) FROM class_members m WHERE m.class_id = c.id) AS studentCount
+      `SELECT c.id, c.name, c.code, c.chapters, c.teacher_id, c.created_at AS createdAt,
+              t.name AS teacherName, t.email AS teacherEmail,
+              (SELECT COUNT(*) FROM class_members m WHERE m.class_id = c.id) AS studentCount,
+              (SELECT COUNT(*) FROM class_teachers ct WHERE ct.class_id = c.id) AS coTeacherCount
        FROM classes c JOIN users t ON t.id = c.teacher_id
-       ${user.role === "teacher" ? "WHERE c.teacher_id = ?" : ""}
+       WHERE ? = 'admin' OR c.teacher_id = ?
+          OR EXISTS (SELECT 1 FROM class_teachers ct WHERE ct.class_id = c.id AND ct.user_id = ?)
        ORDER BY c.id DESC`,
     )
-    .all(...(user.role === "teacher" ? [user.id] : [])) as {
+    .all(user.role, user.id, user.id) as {
     id: number;
     name: string;
     code: string;
     chapters: string;
+    teacher_id: number;
     createdAt: number;
     teacherName: string;
+    teacherEmail: string;
     studentCount: number;
+    coTeacherCount: number;
   }[];
   return NextResponse.json({
     classes: rows.map((r) => ({
-      ...r,
+      id: r.id,
+      name: r.name,
+      code: r.code,
       chapters: JSON.parse(r.chapters || "[]") as number[],
+      createdAt: r.createdAt,
+      teacherName: r.teacherName,
+      teacherEmail: r.teacherEmail,
+      studentCount: r.studentCount,
+      coTeacherCount: r.coTeacherCount,
+      role: user.role === "admin" ? "admin" : r.teacher_id === user.id ? "owner" : "co-teacher",
+      isOwner: user.role === "admin" || r.teacher_id === user.id,
     })),
   });
 }
@@ -76,6 +91,7 @@ export async function POST(req: NextRequest) {
   const info = db
     .prepare("INSERT INTO classes (name, code, teacher_id, chapters, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(name, code, user.id, JSON.stringify(chapters), Date.now());
+  logAudit("class.create", `class=${name} (${code})`, user, req);
   return NextResponse.json(
     { class: { id: Number(info.lastInsertRowid), name, code, chapters, studentCount: 0 } },
     { status: 201 },

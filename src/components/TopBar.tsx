@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { levelFromXp, type Chapter } from "@/engine";
 import NotificationBell from "./NotificationBell";
+import ThemeToggle from "./ThemeToggle";
 
 interface Props {
   user: { name: string; email: string; role?: string } | null;
@@ -34,6 +35,9 @@ export default function TopBar({
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-edge bg-ink-900 px-3 sm:px-4">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <button
         type="button"
         onClick={onToggleSidebar}
@@ -43,7 +47,7 @@ export default function TopBar({
         ☰
       </button>
 
-      <Link href="/" className="flex shrink-0 items-center gap-2">
+      <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="BashQuest home">
         <span className="grid h-8 w-8 place-items-center rounded-md border border-mint-400/30 bg-mint-400/10 font-mono text-xs font-bold text-mint-400">
           $_
         </span>
@@ -138,6 +142,7 @@ export default function TopBar({
       {user ? (
         <div className="flex shrink-0 items-center gap-2">
           <NotificationBell />
+          <ThemeToggle />
           <Link
             href="/settings"
             className="hidden text-right leading-tight sm:block"
@@ -163,6 +168,7 @@ export default function TopBar({
           <span className="hidden text-[11px] text-slate-500 md:inline">
             Guest · progress in this browser
           </span>
+          <ThemeToggle />
           <Link
             href="/login"
             className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 transition-colors hover:bg-mint-300"

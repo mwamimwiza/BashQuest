@@ -7,8 +7,14 @@ import {
   type Role,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
+import { clientIp, rateLimit, tooMany } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
+  const ip = clientIp(req);
+  const limit = rateLimit(`login:${ip}`, 40, 5 * 60 * 1000);
+  if (!limit.ok) return tooMany(limit.retryAfter);
+
   let body: {
     email?: unknown;
     password?: unknown;
@@ -25,7 +31,7 @@ export async function POST(req: NextRequest) {
   const db = getDb();
 
   let row:
-    | { id: number; email: string; name: string; password_hash: string; role: Role }
+    | { id: number; email: string; name: string; password_hash: string; role: Role; class_id?: number }
     | undefined;
 
   if (typeof body.email === "string" && body.email.trim()) {
@@ -38,6 +44,7 @@ export async function POST(req: NextRequest) {
       .prepare("SELECT id, email, name, password_hash, role FROM users WHERE email = ?")
       .get(email) as typeof row;
     if (!row || !verifyPassword(password, row.password_hash)) {
+      logAudit("login.failed", `email=${email}`, null, req);
       return NextResponse.json({ error: "Wrong email or password." }, { status: 401 });
     }
   } else {
@@ -52,7 +59,7 @@ export async function POST(req: NextRequest) {
     }
     row = db
       .prepare(
-        `SELECT u.id, u.email, u.name, u.password_hash, u.role
+        `SELECT u.id, u.email, u.name, u.password_hash, u.role, c.id AS class_id
          FROM class_members m
          JOIN classes c ON c.id = m.class_id
          JOIN users u ON u.id = m.user_id
@@ -60,6 +67,7 @@ export async function POST(req: NextRequest) {
       )
       .get(code, name) as typeof row;
     if (!row) {
+      logAudit("login.failed", `student class=${code} name=${name}`, null, req);
       return NextResponse.json(
         { error: "No student with that name in this class." },
         { status: 401 },
@@ -75,12 +83,17 @@ export async function POST(req: NextRequest) {
       );
     }
     if (!verifyPassword(password, row.password_hash)) {
+      logAudit("login.failed", `student class=${code} name=${name}`, { id: row.id, email: row.email }, req);
       return NextResponse.json({ error: "Wrong password." }, { status: 401 });
+    }
+    if (row.class_id) {
+      db.prepare("UPDATE users SET active_class_id = ? WHERE id = ?").run(row.class_id, row.id);
     }
   }
 
   const { token, expiresAt } = createSession(row.id);
   await setSessionCookie(token, expiresAt, isSecureRequest(req, req.nextUrl));
+  logAudit("login", `role=${row.role}`, { id: row.id, email: row.email }, req);
 
   return NextResponse.json({
     user: { id: row.id, email: row.email, name: row.name, role: row.role },

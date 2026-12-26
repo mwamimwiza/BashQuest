@@ -62,6 +62,19 @@ export interface EditorState {
   lines: string[];
 }
 
+export interface Job {
+  id: number;
+  cmd: string;
+  pid: number;
+  status: "Running" | "Done" | "Killed";
+  exitCode: number | null;
+}
+
+export interface ServiceState {
+  active: boolean;
+  enabled: boolean;
+}
+
 export interface ShellState {
   vfs: import("./vfs").VFS;
   user: string;
@@ -80,6 +93,12 @@ export interface ShellState {
   /** Open inline editor (nano), or null when no editor is open. */
   editor: EditorState | null;
   aliases: Record<string, string>;
+  /** Background jobs started with a trailing &. */
+  jobs: Job[];
+  /** Simulated systemd units for systemctl. */
+  services: Record<string, ServiceState>;
+  /** Installed crontab text for crontab. */
+  crontab: string;
 }
 
 export interface CommandIO {

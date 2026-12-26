@@ -13,6 +13,7 @@ import { SYSTEM_COMMANDS } from "./cmds-system";
 import { NET_COMMANDS } from "./cmds-net";
 import { SHELL_COMMANDS } from "./cmds-shell";
 import { TOOLS_COMMANDS } from "./cmds-tools";
+import { MORE_COMMANDS } from "./cmds-more";
 
 export type { CommandDef };
 export { expandGlobs };
@@ -979,6 +980,7 @@ export const COMMANDS: Record<string, CommandDef> = {
   ...NET_COMMANDS,
   ...SHELL_COMMANDS,
   ...TOOLS_COMMANDS,
+  ...MORE_COMMANDS,
   ls,
   cd,
   cat,
