@@ -39,14 +39,6 @@ interface ClassDetail {
   students: Student[];
 }
 
-interface Notification {
-  id: number;
-  kind: string;
-  text: string;
-  read: number;
-  createdAt: number;
-}
-
 interface ResetRequest {
   id: number;
   status: string;
@@ -72,13 +64,17 @@ export default function TeacherPage() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ClassDetail | null>(null);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
   const [requests, setRequests] = useState<ResetRequest[]>([]);
   const [newName, setNewName] = useState("");
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ title: string; password: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editPicked, setEditPicked] = useState<Set<number>>(new Set());
+  const [editBusy, setEditBusy] = useState(false);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   const loadClasses = useCallback(async () => {
     const res = await fetch("/api/teacher/classes", { cache: "no-store" });
@@ -90,12 +86,6 @@ export default function TeacherPage() {
     const res = await fetch("/api/reset-requests", { cache: "no-store" });
     const data = (await res.json()) as { requests?: ResetRequest[] };
     setRequests(data.requests ?? []);
-  }, []);
-
-  const loadNotifications = useCallback(async () => {
-    const res = await fetch("/api/notifications", { cache: "no-store" });
-    const data = (await res.json()) as { notifications?: Notification[] };
-    setNotifications(data.notifications ?? []);
   }, []);
 
   const loadDetail = useCallback(async (id: number) => {
@@ -123,7 +113,7 @@ export default function TeacherPage() {
         }
         setRole(data.user.role);
         setUserName(data.user.name);
-        await Promise.all([loadClasses(), loadRequests(), loadNotifications()]);
+        await Promise.all([loadClasses(), loadRequests()]);
       } catch {
         if (!cancelled) router.replace("/login");
       }
@@ -131,11 +121,13 @@ export default function TeacherPage() {
     return () => {
       cancelled = true;
     };
-  }, [router, loadClasses, loadRequests, loadNotifications]);
+  }, [router, loadClasses, loadRequests]);
 
   const selectClass = async (id: number) => {
     setSelectedId(id);
     setBanner(null);
+    setSavedMsg(null);
+    setEditOpen(false);
     await loadDetail(id);
   };
 
@@ -180,6 +172,63 @@ export default function TeacherPage() {
     });
   };
 
+  const openEdit = () => {
+    if (!detail) return;
+    setError(null);
+    setSavedMsg(null);
+    setEditName(detail.class.name);
+    setEditPicked(new Set(detail.class.chapters));
+    setEditOpen(true);
+  };
+
+  const toggleEditPick = (id: number) => {
+    setEditPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const saveEdit = async () => {
+    if (!detail) return;
+    setError(null);
+    setSavedMsg(null);
+    if (editName.trim().length < 2) {
+      setError("Enter a class name with at least 2 letters.");
+      return;
+    }
+    if (editPicked.size === 0) {
+      setError("Select at least one chapter for this class.");
+      return;
+    }
+    setEditBusy(true);
+    try {
+      const res = await fetch("/api/teacher/class", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: detail.class.id,
+          name: editName,
+          chapters: [...editPicked],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Could not update the class.");
+      } else {
+        setEditOpen(false);
+        setSavedMsg(
+          `Class updated. Students in "${data.name}" got a notification about the change.`,
+        );
+        await Promise.all([loadClasses(), loadDetail(detail.class.id)]);
+      }
+    } catch {
+      setError("Cannot reach the server.");
+    }
+    setEditBusy(false);
+  };
+
   const resetStudentPassword = async (student: Student) => {
     setBanner(null);
     const res = await fetch("/api/teacher/reset-student", {
@@ -212,18 +261,8 @@ export default function TeacherPage() {
     }
     await Promise.all([
       loadRequests(),
-      loadNotifications(),
       selectedId ? loadDetail(selectedId) : Promise.resolve(),
     ]);
-  };
-
-  const markAllRead = async () => {
-    await fetch("/api/notifications", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "read" }),
-    });
-    await loadNotifications();
   };
 
   const logout = async () => {
@@ -237,7 +276,6 @@ export default function TeacherPage() {
 
   const pending = useMemo(() => requests.filter((r) => r.status === "pending"), [requests]);
   const handled = useMemo(() => requests.filter((r) => r.status !== "pending").slice(0, 10), [requests]);
-  const unread = notifications.filter((n) => !n.read).length;
 
   const ranked = useMemo(() => {
     if (!detail) return [];
@@ -277,8 +315,8 @@ export default function TeacherPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Teacher page</h1>
             <p className="mt-0.5 text-sm text-slate-500">
-              Signed in as {userName}. Create classes, share class codes and follow student
-              progress.
+              Signed in as {userName}. Create and edit classes, share class codes and follow
+              student progress.
             </p>
           </div>
           {selectedId && (
@@ -390,46 +428,6 @@ export default function TeacherPage() {
                 ))}
               </ul>
             </details>
-          )}
-        </section>
-
-        {/* Notifications */}
-        <section className="rounded-xl border border-edge bg-ink-900 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-slate-100">
-              Notifications{" "}
-              {unread > 0 && (
-                <span className="ml-1 rounded-full bg-mint-400/20 px-2 py-0.5 text-xs text-mint-300">
-                  {unread} new
-                </span>
-              )}
-            </h2>
-            {unread > 0 && (
-              <button
-                type="button"
-                onClick={markAllRead}
-                className="text-xs text-slate-400 hover:text-mint-300"
-              >
-                Mark all read
-              </button>
-            )}
-          </div>
-          {notifications.length === 0 ? (
-            <p className="mt-2 text-sm text-slate-500">No notifications yet.</p>
-          ) : (
-            <ul className="thin-scroll mt-3 max-h-48 space-y-1 overflow-y-auto text-xs">
-              {notifications.map((n) => (
-                <li
-                  key={n.id}
-                  className={`rounded-md px-2.5 py-1.5 ${
-                    n.read ? "text-slate-500" : "bg-ink-850 text-slate-300"
-                  }`}
-                >
-                  {n.text}{" "}
-                  <span className="text-slate-600">· {fmtDate(n.createdAt)}</span>
-                </li>
-              ))}
-            </ul>
           )}
         </section>
 
@@ -552,13 +550,106 @@ export default function TeacherPage() {
                   this code and their name.
                 </p>
               </div>
-              <a
-                href={`/api/teacher/report?classId=${detail.class.id}`}
-                className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 hover:bg-mint-300"
-              >
-                ⬇ Export CSV report
-              </a>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={openEdit}
+                  className="rounded-md border border-edge px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-mint-400/50 hover:text-mint-300"
+                >
+                  ✎ Edit class
+                </button>
+                <a
+                  href={`/api/teacher/report?classId=${detail.class.id}`}
+                  className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 hover:bg-mint-300"
+                >
+                  ⬇ Export CSV report
+                </a>
+              </div>
             </div>
+
+            {savedMsg && (
+              <p className="mt-3 rounded-md border border-mint-400/30 bg-mint-400/10 px-3 py-2 text-xs text-mint-200">
+                {savedMsg}
+              </p>
+            )}
+
+            {editOpen && (
+              <div className="mt-4 rounded-lg border border-mint-400/30 bg-ink-850 p-4">
+                <h3 className="text-sm font-semibold text-slate-100">Edit class</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Change the class name or the chapters. Students in this class get a notification
+                  after you save. Open challenges stay available to everyone.
+                </p>
+                <label
+                  className="mt-3 block text-xs font-medium text-slate-400"
+                  htmlFor="edit-class-name"
+                >
+                  Class name
+                </label>
+                <input
+                  id="edit-class-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  maxLength={60}
+                  className={`${inputClass} mt-1`}
+                />
+                <div className="mt-3 text-xs font-medium text-slate-400">
+                  Chapters for this class ({editPicked.size} selected)
+                </div>
+                <div className="thin-scroll mt-1.5 grid max-h-44 grid-cols-2 gap-1 overflow-y-auto pr-1 sm:grid-cols-3">
+                  {CHAPTERS.map((ch) => (
+                    <label
+                      key={ch.id}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-ink-800"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={editPicked.has(ch.id)}
+                        onChange={() => toggleEditPick(ch.id)}
+                        className="accent-emerald-400"
+                      />
+                      <span className="truncate">
+                        {ch.id}. {ch.title}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setEditPicked(new Set(CHAPTERS.map((c) => c.id)))}
+                    className="text-slate-400 hover:text-mint-300"
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditPicked(new Set())}
+                    className="text-slate-400 hover:text-mint-300"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={saveEdit}
+                    disabled={editBusy}
+                    className="rounded-md bg-mint-400 px-3 py-1.5 text-xs font-semibold text-ink-950 hover:bg-mint-300 disabled:opacity-60"
+                  >
+                    Save changes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditOpen(false)}
+                    className="rounded-md border border-edge px-3 py-1.5 text-xs text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             <h3 className="mt-5 text-sm font-semibold text-slate-100">
               Leaderboard & progress ({ranked.length})
