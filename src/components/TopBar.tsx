@@ -1,19 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import {
-  CHAPTER_COUNT,
-  QUEST_COUNT,
-  TOTAL_XP,
-  levelFromXp,
-  type Chapter,
-} from "@/engine";
+import { levelFromXp, type Chapter } from "@/engine";
 
 interface Props {
-  user: { name: string; email: string } | null;
+  user: { name: string; email: string; role?: string } | null;
   xp: number;
   completedCount: number;
+  questCount: number;
+  totalXp: number;
   badges: Chapter[];
+  badgeCount: number;
+  streak: number;
   onToggleSidebar: () => void;
   onLogout: () => void;
 }
@@ -22,13 +20,16 @@ export default function TopBar({
   user,
   xp,
   completedCount,
+  questCount,
+  totalXp,
   badges,
+  badgeCount,
+  streak,
   onToggleSidebar,
   onLogout,
 }: Props) {
   const { level } = levelFromXp(xp);
-  const pct = Math.min(100, Math.round((xp / TOTAL_XP) * 100));
-  const badgeTitles = badges.map((b) => `${b.icon} ${b.badge}`).join(", ");
+  const pct = Math.min(100, Math.round((xp / Math.max(1, totalXp)) * 100));
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-edge bg-ink-900 px-3 sm:px-4">
@@ -55,12 +56,34 @@ export default function TopBar({
 
       <Link
         href="/dashboard"
-        aria-label="Open the dashboard"
-        className="flex shrink-0 items-center gap-1.5 rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300"
+        className="hidden shrink-0 items-center gap-1.5 rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300 sm:flex"
       >
         <span aria-hidden>📊</span>
-        <span className="hidden sm:inline">Dashboard</span>
+        <span>Dashboard</span>
       </Link>
+      <Link
+        href="/learn"
+        className="hidden shrink-0 items-center gap-1.5 rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300 sm:flex"
+      >
+        <span aria-hidden>📚</span>
+        <span>Learn</span>
+      </Link>
+      {user?.role === "teacher" && (
+        <Link
+          href="/teacher"
+          className="hidden shrink-0 items-center gap-1.5 rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300 sm:flex"
+        >
+          Teacher
+        </Link>
+      )}
+      {user?.role === "admin" && (
+        <Link
+          href="/admin"
+          className="hidden shrink-0 items-center gap-1.5 rounded-md border border-edge px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-mint-400/50 hover:text-mint-300 sm:flex"
+        >
+          Admin
+        </Link>
+      )}
 
       <div className="mx-auto flex min-w-0 max-w-2xl flex-1 items-center gap-4">
         <div className="min-w-0 flex-1">
@@ -69,19 +92,25 @@ export default function TopBar({
               Level {level}
               <span className="text-slate-600"> · </span>
               <span className="text-mint-300">{xp} XP</span>
+              {streak > 0 && (
+                <>
+                  <span className="hidden text-slate-600 sm:inline"> · </span>
+                  <span className="hidden text-amber-300 sm:inline">🔥 {streak}d</span>
+                </>
+              )}
             </span>
             <span className="hidden shrink-0 tabular-nums text-slate-500 sm:inline">
-              {completedCount}/{QUEST_COUNT} quests · {xp}/{TOTAL_XP} XP
+              {completedCount}/{questCount} quests
             </span>
             <span className="shrink-0 tabular-nums text-slate-500 sm:hidden">
-              {completedCount}/{QUEST_COUNT}
+              {completedCount}/{questCount}
             </span>
           </div>
           <div
             className="h-2 w-full overflow-hidden rounded-full bg-ink-700"
             role="progressbar"
             aria-valuemin={0}
-            aria-valuemax={TOTAL_XP}
+            aria-valuemax={totalXp}
             aria-valuenow={xp}
             aria-label="XP progress"
           >
@@ -94,12 +123,12 @@ export default function TopBar({
 
         <div
           className="hidden shrink-0 items-center gap-1.5 rounded-md border border-edge bg-ink-850 px-2.5 py-1.5 text-xs text-slate-300 md:flex"
-          title={badgeTitles || "Complete a chapter to earn its badge"}
+          title={badges.map((b) => `${b.icon} ${b.badge}`).join(", ") || "Complete a chapter to earn its badge"}
         >
           <span aria-hidden>🏅</span>
           <span className="font-semibold tabular-nums">
             {badges.length}
-            <span className="text-slate-500">/{CHAPTER_COUNT}</span>
+            <span className="text-slate-500">/{badgeCount}</span>
           </span>
           <span className="text-slate-500">badges</span>
         </div>
@@ -107,14 +136,18 @@ export default function TopBar({
 
       {user ? (
         <div className="flex shrink-0 items-center gap-2">
-          <div className="hidden text-right leading-tight sm:block">
-            <div className="max-w-[140px] truncate text-xs font-medium text-slate-200">
+          <Link
+            href="/settings"
+            className="hidden text-right leading-tight sm:block"
+            title="Account settings"
+          >
+            <span className="block max-w-[140px] truncate text-xs font-medium text-slate-200">
               {user.name}
-            </div>
-            <div className="max-w-[140px] truncate text-[11px] text-slate-500">
-              {user.email}
-            </div>
-          </div>
+            </span>
+            <span className="block max-w-[140px] truncate text-[11px] text-slate-500">
+              {user.role === "student" ? "Student" : user.email}
+            </span>
+          </Link>
           <button
             type="button"
             onClick={onLogout}
@@ -126,7 +159,7 @@ export default function TopBar({
       ) : (
         <div className="flex shrink-0 items-center gap-2">
           <span className="hidden text-[11px] text-slate-500 md:inline">
-            Progress is not saved
+            Guest · progress in this browser
           </span>
           <Link
             href="/login"
