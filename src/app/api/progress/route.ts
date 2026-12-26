@@ -15,12 +15,17 @@ export async function PUT(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
-  let body: { completed?: unknown; activeQuest?: unknown };
+  let body: {
+    completed?: unknown;
+    activeQuest?: unknown;
+    challenges?: unknown;
+    activeChallenge?: unknown;
+  };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
-  const progress = saveProgress(user.id, body.completed, body.activeQuest);
+  const progress = saveProgress(user.id, body);
   return NextResponse.json({ progress });
 }
