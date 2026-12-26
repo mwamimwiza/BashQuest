@@ -1,5 +1,10 @@
-import { getQuest } from "@/engine";
-import { firstIncomplete, sanitizeCompleted, type SavedProgress } from "./player";
+import { getChallenge, getQuest } from "@/engine";
+import {
+  firstIncomplete,
+  sanitizeChallenges,
+  sanitizeCompleted,
+  type SavedProgress,
+} from "./player";
 
 const PREFIX = "BASHQUEST1:";
 
@@ -7,11 +12,21 @@ const PREFIX = "BASHQUEST1:";
  * Turn progress into a save code that can be copied to another device.
  * Format: BASHQUEST1:<base64url JSON>
  */
-export function encodeSaveCode(completed: string[], activeQuest: string | null): string {
+export function encodeSaveCode(
+  completed: string[],
+  activeQuest: string | null,
+  challenges: string[] = [],
+): string {
   const clean = sanitizeCompleted(completed);
+  const cleanChallenges = sanitizeChallenges(challenges);
   const active =
     activeQuest && getQuest(activeQuest) ? activeQuest : firstIncomplete(clean);
-  const payload = JSON.stringify({ v: 1, completed: clean, activeQuest: active });
+  const payload = JSON.stringify({
+    v: 1,
+    completed: clean,
+    activeQuest: active,
+    challenges: cleanChallenges,
+  });
   const base64 = btoa(payload).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return PREFIX + base64;
 }
@@ -48,14 +63,20 @@ export function decodeSaveCode(input: string): SavedProgress | null {
     return null;
   }
   if (!parsed || typeof parsed !== "object") return null;
-  const data = parsed as { completed?: unknown; activeQuest?: unknown };
+  const data = parsed as { completed?: unknown; activeQuest?: unknown; challenges?: unknown };
   if (!Array.isArray(data.completed)) return null;
   const completed = sanitizeCompleted(data.completed);
   // A code with only unknown quest ids is not a real save.
   if (data.completed.length > 0 && completed.length === 0) return null;
+  const challenges = sanitizeChallenges(data.challenges);
   const activeQuest =
     typeof data.activeQuest === "string" && getQuest(data.activeQuest)
       ? data.activeQuest
       : firstIncomplete(completed);
-  return { completed, activeQuest };
+  const activeChallenge =
+    typeof (parsed as { activeChallenge?: unknown }).activeChallenge === "string" &&
+    getChallenge((parsed as { activeChallenge: string }).activeChallenge)
+      ? (parsed as { activeChallenge: string }).activeChallenge
+      : null;
+  return { completed, activeQuest, challenges, activeChallenge };
 }
